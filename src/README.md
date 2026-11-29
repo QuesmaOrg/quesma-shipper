@@ -198,6 +198,7 @@ the data they need from these stores:
 Everything derived this way passes through the scrub stage like any other file.
 
 `quesma-shipper tracking` shows what is collected on this machine, per agent and repository.
+`quesma-shipper tracking <folder>` says whether sessions run in that folder are collected, and which `.notrajectories` file stops them if not.
 `quesma-shipper preview` shows what the next run would send, after scrubbing, without sending it.
 
 ## Usage
@@ -206,6 +207,7 @@ Everything derived this way passes through the scrub stage like any other file.
 quesma-shipper                Status: is it on, what is collected, what is waiting to be sent
 quesma-shipper login <token>  Join your organisation with the token from your admin
 quesma-shipper tracking       What is collected, per agent and repository
+quesma-shipper tracking <dir> Is this folder collected, and if not, why
 quesma-shipper pause [dur]    Stop collecting for 15m, 1h, 6h, 12h, 24h, or until tomorrow 9:00
 quesma-shipper resume         Start collecting again
 quesma-shipper doctor         Check collecting and sending, explain anything wrong

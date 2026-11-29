@@ -179,7 +179,10 @@ func markerAt(dir string) (string, bool) {
 // tree when the session ran inside a git checkout (so a worktree folds into its
 // repository), the session's own working directory otherwise, "" when none was found.
 func (f *RepoFilter) RepoDir(src Resolved, c Candidate) string {
-	cwd := f.CWD(src, c)
+	return f.RepoDirOf(f.CWD(src, c))
+}
+
+func (f *RepoFilter) RepoDirOf(cwd string) string {
 	if main := f.scopeOf(cwd).main; main != "" {
 		return main
 	}

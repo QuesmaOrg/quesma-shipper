@@ -6,6 +6,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -22,15 +23,68 @@ import (
 
 func trackingCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "tracking",
+		Use:   "tracking [folder...]",
 		Short: "What is collected, per agent and repository",
 		Long: "What is collected, per agent and repository: size, what is still to be sent, when\n" +
 			"it was last used. Press `t` on a repository to stop collecting from it (a `.notrajectories`\n" +
-			"file is placed there, what was already sent stays sent) or to start again.",
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error { return browseTracking(cmd) },
+			"file is placed there, what was already sent stays sent) or to start again.\n\n" +
+			"With folders, says for each whether sessions run there are collected, and why not.",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return folderVerdicts(cmd, args)
+			}
+			return browseTracking(cmd)
+		},
 	}
 	return cmd
+}
+
+func folderVerdicts(cmd *cobra.Command, args []string) error {
+	dirs := make([]string, len(args))
+	for i, arg := range args {
+		abs, err := filepath.Abs(arg)
+		if err != nil {
+			return err
+		}
+		if info, err := os.Stat(abs); err != nil || !info.IsDir() {
+			return fmt.Errorf("%s: no such directory", arg)
+		}
+		dirs[i] = abs
+	}
+	eff, _, err := app.ResolveEffective()
+	if err != nil {
+		return err
+	}
+	out := cmd.OutOrStdout()
+	attr, pal := eff.Catalog.RepoFilter(), paletteFor(out)
+	for _, dir := range dirs {
+		fmt.Fprint(out, folderVerdict(attr, dir, pal))
+	}
+	return nil
+}
+
+// folderVerdict answers for sessions started in dir; a folder no agent has run in yet gets the same answer.
+func folderVerdict(attr *sources.RepoFilter, dir string, pal palette) string {
+	name := styled(pal.bold, app.HomeTilde(dir), pal.reset)
+	marker, off := attr.Marker(dir)
+	if !off {
+		repo := attr.RepoDirOf(dir)
+		hint := "  to stop: add an empty file " + app.HomeTilde(sources.MarkerPath(repo))
+		if repo != dir {
+			hint += " (stops the whole repository)"
+		}
+		return name + styled(pal.green, ": tracked", pal.reset) + "\n" + hint + "\n"
+	}
+	where := ""
+	if at := filepath.Dir(marker); at != dir {
+		where = " (main checkout)"
+		if strings.HasPrefix(dir, at+string(filepath.Separator)) {
+			where = " (parent folder)"
+		}
+	}
+	return name + styled(pal.yellow, ": not tracked", pal.reset) + "\n" +
+		"  because of " + app.HomeTilde(marker) + where + "\n" +
+		"  to track again: remove that file\n"
 }
 
 func table(heads []string, right []bool, nameCol int, rows [][]string, rowStyle []string, pal palette) string {
