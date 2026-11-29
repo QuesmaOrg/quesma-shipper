@@ -14,20 +14,19 @@ import (
 const notrajectories = ".notrajectories"
 
 // RepoFilter attributes candidates to the repository their session ran in and drops the
-// ones whose repository carries a .notrajectories marker.
+// ones whose repository carries a .notrajectories marker, or carried one when it was deleted.
 //
 // Not a glob: only Claude Code encodes the working directory in the path; Codex files a
 // rollout under its start date and the repository appears only in a cwd field inside the
-// file. So attribution asks the file, with the catalog's own bounded head probe, and only
-// for the sources that probe names.
+// file. So attribution asks the file, with the catalog's own bounded head probe, for the
+// sources that probe names; Claude Code's context files go through claude_projects.go.
 type RepoFilter struct {
 	probe *CWDProbe
 	git   bool
 	home  string
 
-	// cwds caches a hit per project directory (every session under an agent-encoded
-	// projects/<cwd> directory shares the answer) and hits and misses per file (a sidecar
-	// with no cwd field must not speak for its siblings); scopes caches the git resolution
+	// cwds caches hits and misses per file (a sidecar with no cwd field must not speak for its
+	// siblings) and per Claude Code project directory; scopes caches the git resolution
 	// per cwd. Markers are deliberately not cached: a stat is cheap, and a marker created
 	// while the daemon runs must bite on the next flush, not the next restart.
 	cwds   map[string]string
@@ -40,6 +39,14 @@ type RepoFilter struct {
 	// directory, and anchored caches those folders; see anchor.go.
 	anchors  map[string]sessionAnchor
 	anchored map[string][]string
+
+	// mem is what untracked.json remembers; see untracked.go.
+	mem *untracked
+
+	// sessions, listings and decoded cache the Claude Code lookups of claude_projects.go.
+	sessions map[string]*sessionIndex
+	listings map[string][]string
+	decoded  map[string][]string
 }
 
 // gitScope is the checkout containing a working directory, the repository's main checkout and
@@ -58,19 +65,22 @@ type CWDProbe struct {
 const cwdScanBytes = 64 << 10
 
 // RepoFilter builds the attributor. Claude Code states cwd at the top level of a transcript
-// record, Codex under payload, the Copilot CLI under data.context.
-func (c *Compiled) RepoFilter() *RepoFilter {
+// record, Codex under payload, the Copilot CLI under data.context. stateDir holds the folders
+// remembered as not tracked; empty remembers nothing.
+func (c *Compiled) RepoFilter(stateDir string) *RepoFilter {
 	home, _ := os.UserHomeDir()
 	f := newRepoFilter(
 		&CWDProbe{From: []string{"claude-code-transcripts", "codex-rollouts", "codex-togetherlink-rollouts", "pi-sessions", "opencode-sessions", "opencode-tool-outputs", "hermes-sessions"}, Fields: []string{"cwd", "payload.cwd", "data.context.cwd"}},
 		true,
 		home)
 	f.anchors = copilotAnchors(f.probe)
+	f.mem = loadUntracked(stateDir)
 	return f
 }
 
 func newRepoFilter(probe *CWDProbe, git bool, home string) *RepoFilter {
-	return &RepoFilter{probe: probe, git: git, home: home, cwds: map[string]string{}, scopes: map[string]gitScope{}, repos: map[string]*formats.Repository{}, anchored: map[string][]string{}}
+	return &RepoFilter{probe: probe, git: git, home: home, cwds: map[string]string{}, scopes: map[string]gitScope{}, repos: map[string]*formats.Repository{}, anchored: map[string][]string{},
+		mem: loadUntracked(""), sessions: map[string]*sessionIndex{}, listings: map[string][]string{}, decoded: map[string][]string{}}
 }
 
 // CWD is the working directory a candidate's session ran in, or "" when none was found,
@@ -86,6 +96,9 @@ func (f *RepoFilter) CWD(src Resolved, c Candidate) string {
 		}
 		return ""
 	}
+	if src.ID == claudeContext {
+		return f.contextFolder(src, c).cwd
+	}
 	if f.probe == nil || !slices.Contains(f.probe.From, src.ID) {
 		return ""
 	}
@@ -96,25 +109,10 @@ func (f *RepoFilter) CWD(src Resolved, c Candidate) string {
 	if src.ID == "opencode-tool-outputs" {
 		return ""
 	}
-	key := c.Path
-	if dir := projectDirOf(c.RelPath); dir != "" {
-		key = src.Root + "\x00" + dir
-		if cwd, hit := f.cwds[key]; hit {
-			return cwd
-		}
+	if enc := claudeProjectDir(src, c); enc != "" {
+		return f.transcriptCWD(src, c, enc)
 	}
-	if cwd, hit := f.cwds[c.Path]; hit {
-		return cwd
-	}
-	cwd := ""
-	if p, ok := probeCWD(c.Path, f.probe); ok {
-		cwd = cleanCWD(p)
-	}
-	if cwd != "" {
-		f.cwds[key] = cwd
-	}
-	f.cwds[c.Path] = cwd
-	return cwd
+	return f.fileCWD(c.Path)
 }
 
 func cleanCWD(cwd string) string {
@@ -135,44 +133,87 @@ func RepoName(cwd string) string {
 }
 
 // Marker is the .notrajectories governing dir: the nearest up to the checkout root (home
-// outside git), else the main checkout's. A marker above a repository never counts.
+// outside git), else the main checkout's, else one remembered for a folder that is now absent.
+// A marker above a repository never counts.
 func (f *RepoFilter) Marker(dir string) (string, bool) {
-	if f == nil || dir == "" {
-		return "", false
+	p, _, how := f.govern(dir)
+	return p, how != byNothing
+}
+
+// How a folder came to be not tracked: a marker on disk now, a recorded marker that cannot be
+// looked at, or a record of a folder deleted while marked.
+const (
+	byNothing = iota
+	byDisk
+	byUnreadable
+	byMemory
+)
+
+func (f *RepoFilter) govern(dir string) (string, *UntrackedFolder, int) {
+	// A path that is not absolute names no folder here, and a record of one would not load again.
+	if f == nil || !filepath.IsAbs(dir) {
+		return "", nil, byNothing
 	}
+	dir = filepath.Clean(dir)
 	sc := f.scopeOf(dir)
-	if p, ok := f.markerBetween(dir, sc.root); ok {
-		return p, true
+	linked := sc.main != "" && sc.main != sc.root
+	if at, r, how := f.markerBetween(dir, sc.root); how == byUnreadable {
+		return MarkerPath(at), r, how
+	} else if how == byDisk {
+		// A marker checked out into a linked worktree is the repository's own, not one more folder.
+		if rel, err := filepath.Rel(sc.root, at); linked && err == nil {
+			if twin := filepath.Join(sc.main, rel); markerAt(twin) == nil {
+				return MarkerPath(at), f.observe(twin, at), byDisk
+			}
+		}
+		return MarkerPath(at), f.observe(at, ""), byDisk
 	}
-	if sc.main != "" && sc.main != sc.root {
-		return markerAt(sc.main)
+	if linked {
+		if _, r, how := f.markerOn(sc.main); how == byUnreadable {
+			return MarkerPath(sc.main), r, how
+		} else if how == byDisk {
+			return MarkerPath(sc.main), f.observe(sc.main, sc.root), byDisk
+		}
 	}
-	return "", false
+	if r := f.remembered(dir); r != nil {
+		return MarkerPath(r.Dir), r, byMemory
+	}
+	return "", nil, byNothing
 }
 
 // markerBetween walks from dir up to stop inclusive; an empty stop means the walk runs to
 // the home directory, and the filesystem root always ends it.
-func (f *RepoFilter) markerBetween(dir, stop string) (string, bool) {
+func (f *RepoFilter) markerBetween(dir, stop string) (string, *UntrackedFolder, int) {
 	for d := dir; ; d = filepath.Dir(d) {
-		if p, ok := markerAt(d); ok {
-			return p, true
+		if at, r, how := f.markerOn(d); how != byNothing {
+			return at, r, how
 		}
 		if d == stop || d == f.home || filepath.Dir(d) == d {
-			return "", false
+			return "", nil, byNothing
 		}
 	}
+}
+
+// markerOn looks for dir's own marker. Only "not there" clears a recorded mark: a marker that
+// cannot be looked at (EACCES and friends) leaves a recorded folder not tracked.
+func (f *RepoFilter) markerOn(dir string) (string, *UntrackedFolder, int) {
+	err := markerAt(dir)
+	if err == nil {
+		return dir, nil, byDisk
+	}
+	if r := f.mem.folders[dir]; r != nil && r.Status != FolderUnmarked && !absent(err) {
+		return dir, r, byUnreadable
+	}
+	return "", nil, byNothing
 }
 
 func MarkerPath(dir string) string {
 	return filepath.Join(dir, notrajectories)
 }
 
-func markerAt(dir string) (string, bool) {
-	p := MarkerPath(dir)
-	if _, err := os.Lstat(p); err != nil {
-		return "", false
-	}
-	return p, true
+func markerAt(dir string) error {
+	_, err := os.Lstat(MarkerPath(dir))
+	return err
 }
 
 // RepoDir is the directory that stands for a candidate's repository: the main working
@@ -208,7 +249,13 @@ func (f *RepoFilter) scopeOf(cwd string) gitScope {
 // Repository is the git repository a candidate's session ran in, nil outside git or when no
 // working directory was found.
 func (f *RepoFilter) Repository(src Resolved, c Candidate) *formats.Repository {
-	sc := f.scopeOf(f.CWD(src, c))
+	if f == nil {
+		return nil
+	}
+	return f.repositoryAt(f.scopeOf(f.CWD(src, c)))
+}
+
+func (f *RepoFilter) repositoryAt(sc gitScope) *formats.Repository {
 	if sc.common == "" {
 		return nil
 	}
@@ -233,7 +280,10 @@ func (f *RepoFilter) Match(src Resolved, c Candidate) bool {
 		dirs = f.anchoredDirs(src, c, a)
 	}
 	for _, dir := range dirs {
-		if _, marked := f.Marker(dir); marked {
+		if _, r, how := f.govern(dir); how != byNothing {
+			if how == byDisk {
+				f.noteProject(r, src, c)
+			}
 			return true
 		}
 	}
@@ -252,18 +302,6 @@ func (f *RepoFilter) Track(dir string) error {
 		return err
 	}
 	return nil
-}
-
-// projectDirOf takes the agent's encoded project directory out of a relative path. Only a real
-// projects/<encoded-cwd> segment counts.
-func projectDirOf(rel string) string {
-	parts := strings.Split(filepath.ToSlash(rel), "/")
-	for i, seg := range parts {
-		if seg == "projects" && i+1 < len(parts) {
-			return parts[i+1]
-		}
-	}
-	return ""
 }
 
 // probeCWD reads the first cwd-shaped value out of the head of a file, bounded on purpose: the client does not parse.

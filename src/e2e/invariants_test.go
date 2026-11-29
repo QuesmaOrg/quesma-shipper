@@ -399,13 +399,13 @@ func TestThePauseSwitchStopsCollection(t *testing.T) {
 	}
 }
 
-// An agent names its plans and notes, so a file called .env can land under a catalog glob. It must
+// An agent names its todos and notes, so a file called .env can land under a catalog glob. It must
 // not ship, and it must not stop the sync: the transcript beside it still ships.
 func TestAnAgentNamedDeniedFileDoesNotStopTheSync(t *testing.T) {
 	w := stageWorld(t)
 	stageClaude(t, w, realUsername(t))
 	const planted = "DB_PASSWORD=plantedvalue42"
-	for _, rel := range []string{".claude/plans/.env", ".cursor/projects/api/agent-notes/server.key"} {
+	for _, rel := range []string{".claude/todos/.env", ".cursor/projects/api/agent-notes/server.key"} {
 		stageFile(t, w, rel, planted+"\n")
 	}
 	runOneShot(t)

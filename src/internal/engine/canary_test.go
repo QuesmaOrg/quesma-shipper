@@ -28,6 +28,8 @@ var canaryUnscrubbed = map[string]string{
 	"codex-account":  "scrub: false, account and usage snapshots fetched from the provider, not user files",
 	"cursor-account": "scrub: false, account and usage snapshots fetched from the provider, not user files",
 	"cursor-usage":   "scrub: false, usage events fetched from the provider, not user files",
+	// Pinned by TestUntrackedRecordIsExactlyTheWireLine: only a path, remotes without credentials and timestamps.
+	"shipper-untracked": "scrub: false, a shipper-authored fact built from its own state file, never a user file",
 }
 
 const canaryUUID = "0199cccc-dddd-7eee-8fff-000011112222"
@@ -101,7 +103,6 @@ var canaryFixtures = map[string]func(t *testing.T, home string){
 		writeFile(t, filepath.Join(root, "projects", "-work-api", "memory", "notes.md"), []byte("# Notes\n\n"+canaryText()))
 		writeFile(t, filepath.Join(root, "todos", canaryUUID+"-agent.json"),
 			[]byte(`[{"content":`+jsonString(canaryText())+`,"status":"pending"}]`))
-		writeFile(t, filepath.Join(root, "plans", "rotate-keys.md"), []byte("# Plan\n\n"+canaryText()))
 		writeFile(t, filepath.Join(root, "file-history", canaryUUID, "0f2c6e18461d6b17@v1"), []byte(canaryText()))
 	},
 	"claude-code-settings": func(t *testing.T, home string) {

@@ -85,7 +85,7 @@ The shipper collects more than chat transcripts. Per agent, from the agent's own
 
 | Agent | Trajectories | Context artifacts |
 |---|---|---|
-| Claude Code | Session and subagent transcripts, spilled tool results | Per-project memory files, plans, todos, file-history checkpoint metadata, the user-level `CLAUDE.md`, `settings.json` |
+| Claude Code | Session and subagent transcripts, spilled tool results | Per-project memory files, todos, file-history checkpoints (copies of files a session edited), the user-level `CLAUDE.md`, `settings.json` |
 | Codex | Sessions, one object each whether live, archived or zstd-compressed (decompressed and scrubbed like the rest), the session index; includes Together Link's desktop profile | None |
 | Cursor | Agent transcripts, enriched with conversation text, tool calls, and model names read from Cursor's database | Spilled tool output, terminal captures, agent scratchpad notes |
 | GitHub Copilot | Copilot CLI session event logs; Copilot Chat transcripts and VS Code's chat session store, which holds tool results and token counts, including chats opened with no folder and sessions moved between workspaces | CLI session plans, checkpoints, research reports, session files and rewind snapshots; personal `copilot-instructions.md` and `instructions/*.instructions.md`; VS Code chat editing checkpoints and file baselines |
@@ -119,7 +119,49 @@ OpenCode and Hermes export selected session records as scrubbed JSONL, including
 committed WAL changes. Database files and credentials are not uploaded. Each
 snapshot is capped at 64 MiB by default; unchanged snapshots are not uploaded again.
 
-A repository marked as not tracked is matched through the folder the session ran in. For Copilot Chat this is the folder VS Code opened; in a multi-root workspace a mark on any of its folders applies. Chats from a remote VS Code window (SSH, WSL, dev container) name a folder on another machine, so they ship without a repository and a mark there does not apply.
+A repository marked as not tracked (an empty `.notrajectories` file in it) is matched through the folder the session ran in. For Copilot Chat this is the folder VS Code opened; in a multi-root workspace a mark on any of its folders applies. Chats from a remote VS Code window (SSH, WSL, dev container) name a folder on another machine, so they ship without a repository and a mark there does not apply.
+
+For Claude Code the mark also stops the folder's memory, todos and file-history. Memory is matched
+through its project directory: a transcript still in it, else a directory name recorded for a marked
+folder, else the name resolved against the folders that exist on disk, from the home directory and
+from the filesystem root (on Windows from the home directory only). When a name fits several
+existing folders, a marked one wins. Two folders whose paths differ only in punctuation (`a-b` and
+`a/b`) share one project directory: their sessions are told apart, but the memory in it is shared
+and follows the first transcript by name. Todos and file-history are matched through their session's
+transcript. Plans (`plans/**`) are no longer collected at all.
+
+A run that sees a marker records the folder in `untracked.json` in the state directory, so a marked
+folder that is later deleted stays not tracked while it is absent. The folder on disk decides: once
+it exists again without the file it is tracked, together with whatever its earlier sessions left
+behind. The limits:
+
+- Only a marker a run has seen is remembered, and a run sees one through a file it attributes to
+  the folder. A folder marked and deleted between two runs, or while collection is paused, is not
+  remembered; a marked folder no agent has run in is neither remembered nor reported, unless an
+  ambiguous directory name is attributed to it. A marker removed and the folder then deleted
+  between two runs is still remembered as marked.
+- A tracked repository nested under a marked plain folder is treated as not tracked once the
+  parent is deleted.
+- `uninstall --purge` and a lost state directory forget the remembered folders, and a downgrade
+  does too while it lasts: an older build does not read the file, collects plans again and does not
+  apply marks to memory, todos and file-history. The first run after an upgrade re-checks every
+  Claude Code context file once.
+- What was already uploaded stays in the archive, plans and the context files of marked folders
+  included. The shipper has no delete path.
+- Memory whose folder was never resolved is sent, as a transcript that names no folder is: its
+  transcripts are gone and its directory name matches no recorded or existing folder. A folder
+  reached only through a symlinked ancestor is not resolved by name, and on Windows neither is
+  one outside the home directory.
+- A folder whose parent cannot be listed is not resolved by name, so its transcript-less memory
+  is sent.
+- A todos or file-history file whose folder cannot be established (usually its session transcript
+  is gone) is held back, not sent. `doctor` and the audit log count these files; on a first
+  install the ones older than their transcripts are never collected.
+- A served or local `include` for `claude-code-context` replaces the default list, so it can name
+  `plans/**` again.
+- An `untracked.json` that cannot be read or holds an invalid record stops collection until it is
+  repaired or removed. Removing it forgets the folders deleted while marked, like the lost state
+  directory above. `doctor` names the file; it is never rewritten.
 
 Each session also records the git repository its folder belongs to, read from disk when the
 session is sent: the repository's git directory (shared by its worktrees), its main worktree,
@@ -127,8 +169,18 @@ and each remote as host and path (`github.com` and `Acme/api`, the same for http
 `remote.<name>.url` is read from the git config, and the user and any token in a remote are
 dropped.
 
-One more record is produced by the shipper itself:
+These records are produced by the shipper itself:
 
+- **Folders not tracked.** The `shipper-untracked` source uploads one small record per folder a
+  run has seen marked: its path with the username replaced by a placeholder, the repository's git
+  remotes as name, host and path (none for a plain folder), `marked`, `folder_gone` or `unmarked`,
+  since when, when the mark was first seen, and a random value that keeps the object's hashes from being
+  guessed from the path. Nothing else is read from inside the folder. A record is sent again only
+  when it changes, stays outside `max_files_per_run`, skips scrubbing and ships encrypted. This
+  reverses earlier builds, which reported nothing about a marked folder: the first run of this
+  build that sees an existing marker uploads its record with no action by the developer. Without a
+  key, the number of records of an install is visible, their content is not. `unmarked` records
+  are dropped locally after 30 days. `enabled: false` for the source stops the records, not the marks.
 - **Account and usage history.** Independent Claude Code, Codex, and Cursor collectors upload
   account metadata and provider usage JSON in UTC buckets matching the collection interval (default
   15 minutes), only when it changed since the last upload, and at least once per UTC day. Unknown
@@ -198,7 +250,7 @@ the data they need from these stores:
 Everything derived this way passes through the scrub stage like any other file.
 
 `quesma-shipper tracking` shows what is collected on this machine, per agent and repository.
-`quesma-shipper tracking <folder>` says whether sessions run in that folder are collected, and which `.notrajectories` file stops them if not.
+`quesma-shipper tracking <folder>` says whether sessions run in that folder are collected, and if not, which `.notrajectories` file stops them, what is reported about the folder, or that it was marked when last seen and is gone.
 `quesma-shipper preview` shows what the next run would send, after scrubbing, without sending it.
 
 ## Usage
@@ -265,6 +317,8 @@ progress under `revoked-installs/<old-install-id>` in the state directory. Exist
 are eligible to ship again under the new identity, including history from before revocation.
 Returning to the same organization can duplicate that history in its bucket; joining another
 organization makes those source files eligible to upload to that organization's bucket.
+The records of folders not tracked are sent again as well, except those of folders that are
+tracked again, which are dropped before the new enrollment.
 Failed enrollment keeps collection stopped; the same command retries the saved request exactly.
 A corrected `--server` starts a new attempt at that server. A definitive enrollment conflict
 starts a fresh pending identity; other errors name the pending attempt file and retain it for retry.
@@ -305,7 +359,7 @@ File locations. `XDG_CONFIG_HOME` and `XDG_STATE_HOME` are honoured.
 | Path | Contents |
 |---|---|
 | `~/.config/trajectory-shipper/config.yaml` | Optional user layer |
-| `~/.local/state/trajectory-shipper/` | Identity, upload record, audit log, run logs |
+| `~/.local/state/trajectory-shipper/` | Identity, upload record, folders remembered as not tracked, audit log, run logs |
 
 `trajectory-shipper` remains the wire identifier and the on-disk configuration and state namespace,
 separate from the user-facing Quesma Shipper package and command.

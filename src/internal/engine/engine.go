@@ -245,6 +245,11 @@ func Run(ctx context.Context, st *Store, o Options) (rep Report, err error) {
 		budget = math.MaxInt
 	}
 
+	// Without the remembered folders a deleted, marked folder's leftovers would ship; preview stops too.
+	if err := o.Plan.Ignore.Err(); err != nil {
+		return rep, err
+	}
+
 	for _, src := range o.Plan.Sources {
 		o.sealPolicy = policies[src.ID]
 		if ctx.Err() != nil {
@@ -280,6 +285,7 @@ func Run(ctx context.Context, st *Store, o Options) (rep Report, err error) {
 			Deny:     o.Plan.Deny,
 			Ignore:   o.Plan.Ignore,
 			StateDir: o.Plan.StateDir,
+			Username: o.user,
 			Now:      o.Now,
 			Interval: o.Plan.Interval,
 			Context:  ctx,
@@ -295,6 +301,12 @@ func Run(ctx context.Context, st *Store, o Options) (rep Report, err error) {
 		// On the run's one goroutine: the filter's caches are not safe for the file workers.
 		for i, c := range disc.Candidates {
 			disc.Candidates[i].Repository = o.Plan.Ignore.Repository(src, c)
+		}
+		// Before this source commits anything: a mark must be remembered by the run that honoured it.
+		if !o.DryRun {
+			if err := o.Plan.Ignore.Save(); err != nil {
+				return rep, err
+			}
 		}
 		out.Health = disc.Health
 		out.Sniff = disc.Sniff
@@ -326,6 +338,16 @@ func Run(ctx context.Context, st *Store, o Options) (rep Report, err error) {
 			})
 		}
 
+		out.Held = disc.Held
+		if out.Held > 0 {
+			_ = o.Log.Append(auditlog.Entry{
+				Decision:      auditlog.DecisionSkipped,
+				SourceID:      src.ID,
+				ConfigVersion: o.Plan.ConfigVersion,
+				Reason:        fmt.Sprintf("held back %d file(s): the folder could not be established (usually the transcript is gone)", out.Held),
+			})
+		}
+
 		// Files the size cap kept out, audited one line each: "will never read it" is a decision.
 		out.OversizeFiles = append([]formats.OversizeFile{}, disc.Oversize...)
 		out.Oversize = len(disc.Oversize)
@@ -349,8 +371,14 @@ func Run(ctx context.Context, st *Store, o Options) (rep Report, err error) {
 
 		enrichers := o.enrichersFor(src)
 
+		passBudget := &budget
+		if src.ID == sources.UntrackedSourceID {
+			// Outside max_files_per_run: this source runs last, so a backlog would hold back the one record that says why files are missing.
+			own := math.MaxInt
+			passBudget = &own
+		}
 		pass := sourcePass{o: o, store: store, src: src, disc: disc, rep: &rep, out: &out,
-			budget: &budget, staging: len(enrichers) > 0}
+			budget: passBudget, staging: len(enrichers) > 0}
 		if err := pass.runEnriched(ctx, enrichers); err != nil {
 			if stopsRun(err) {
 				rep.Sources = append(rep.Sources, out)

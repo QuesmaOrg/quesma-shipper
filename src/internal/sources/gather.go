@@ -246,8 +246,11 @@ type Discovery struct {
 	Reason string
 
 	// Ignored says the ignore list dropped something, so a source emptied by it is not
-	// mistaken for drift. A bool: nothing reports on an ignored repository.
+	// mistaken for drift. A bool: no file of an ignored repository is counted or named.
 	Ignored bool
+
+	// Held counts files kept back because the folder their session ran in could not be established.
+	Held int
 }
 
 // Request is everything a discovery pass is given; each primitive uses a different slice of it.
@@ -266,6 +269,9 @@ type Request struct {
 
 	// StateDir is the ONLY place a primitive may write its derived artifacts, never inside an agent's store.
 	StateDir string
+
+	// Username is the OS user a generated record swaps for the path placeholder; the engine's own value, so record and manifest agree.
+	Username string
 
 	Now      func() time.Time
 	Interval time.Duration
@@ -293,6 +299,8 @@ func NewRegistry() *Registry {
 		"account":      &Accounts{},
 		"cursor_usage": &CursorUsage{},
 		"sidecar":      sessionDispatch{},
+		// metadata_only: records the shipper writes about its own decisions, no file behind them.
+		"metadata_only": untrackedRecords{},
 	}}
 }
 
@@ -325,9 +333,9 @@ func discoverByGlob(req Request) (Discovery, error) {
 	if err != nil {
 		return d, fmt.Errorf("source %s: %w", src.ID, err)
 	}
-	matched, oversize, bad, ignored := walkGlobs(src, req.Deny, req.Ignore)
+	matched, oversize, bad, ignored, held := walkGlobs(src, req.Deny, req.Ignore)
 	matched = collapseIdentities(matched, identity)
-	d.Oversize, d.Ignored = oversize, ignored
+	d.Oversize, d.Ignored, d.Held = oversize, ignored, held
 	d.Unreadable, d.UnreadableExample = bad.count, bad.example
 	d.UnreadableReason = bad.reason()
 
@@ -339,8 +347,12 @@ func discoverByGlob(req Request) (Discovery, error) {
 		case bad.count > 0:
 			d.Health = MatchPresentUnreadable
 			d.Reason = bad.reason()
+		case d.Ignored && d.Held > 0:
+			d.Reason = ignoredOrHeldReason
 		case d.Ignored:
 			d.Reason = ignoredReason
+		case d.Held > 0:
+			d.Reason = heldReason
 		case len(oversize) > 0:
 			// Every match was over the cap: saying "no file matched" would send the reader to their globs instead.
 			d.Health = MatchPresentUnreadable
@@ -408,6 +420,12 @@ func preferForm(a, b Candidate) int {
 // ignoredReason explains a source emptied by the ignore list: the config working, not drift.
 const ignoredReason = "every file this source found belongs to a repository you are not tracking"
 
+// heldReason explains a source emptied by files whose folder is unknown; it names no file.
+const (
+	heldReason          = "for every file this source found, the folder could not be established (usually the transcript is gone)"
+	ignoredOrHeldReason = "every file this source found belongs to a repository you are not tracking, or its folder could not be established (usually the transcript is gone)"
+)
+
 // unreadable is what a walk could not look at, counted rather than collapsed into a single error.
 type unreadable struct {
 	count   int
@@ -434,14 +452,14 @@ func (u unreadable) reason() string {
 }
 
 // walkGlobs walks the root once against the globs, the deny list and the ignore list
-// (the last return says whether ignore dropped anything); symlinks below the root are
-// never followed, which pairs with O_NOFOLLOW at open time.
-func walkGlobs(src Resolved, deny *List, ignore *RepoFilter) ([]Candidate, []Oversize, unreadable, bool) {
+// (the last two returns say whether ignore dropped anything and how many files it held back);
+// symlinks below the root are never followed, which pairs with O_NOFOLLOW at open time.
+func walkGlobs(src Resolved, deny *List, ignore *RepoFilter) ([]Candidate, []Oversize, unreadable, bool, int) {
 	var out []Candidate
 	var oversize []Oversize
 	var bad unreadable
 	include, exclude := normalizeGlobs(src.Include), normalizeGlobs(src.Exclude)
-	ignored := false
+	ignored, held := false, 0
 
 	// Dir to its resolved form: a candidate is never a symlink, so resolving the parent answers for every file in it.
 	resolvedDirs := map[string]string{}
@@ -479,7 +497,7 @@ func walkGlobs(src Resolved, deny *List, ignore *RepoFilter) ([]Candidate, []Ove
 			if denied, pattern := deny.Match(resolved); denied {
 				bad.note(root, fmt.Errorf("root resolves to %s, which the deny list refuses (%s)",
 					resolved, pattern))
-				return out, oversize, bad, ignored
+				return out, oversize, bad, ignored, held
 			}
 		}
 		root = resolved
@@ -542,6 +560,14 @@ func walkGlobs(src Resolved, deny *List, ignore *RepoFilter) ([]Candidate, []Ove
 			ignored = true
 			return nil
 		}
+		// A folder that cannot be established may be one that is not tracked, so the file waits.
+		if unknown, failed, uerr := ignore.Unknown(src, Candidate{Path: named, RelPath: rel}); uerr != nil {
+			bad.note(failed, uerr)
+			return nil
+		} else if unknown {
+			held++
+			return nil
+		}
 
 		info, infoErr := d.Info()
 		if infoErr != nil {
@@ -581,7 +607,7 @@ func walkGlobs(src Resolved, deny *List, ignore *RepoFilter) ([]Candidate, []Ove
 	if err != nil && bad.err == nil {
 		bad.note(src.Root, err)
 	}
-	return out, oversize, bad, ignored
+	return out, oversize, bad, ignored, held
 }
 
 // Oversize is one file the size cap kept out of a run.

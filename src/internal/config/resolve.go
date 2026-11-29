@@ -517,7 +517,7 @@ func resolveRoots(eff *Effective, in Input) error {
 
 // layerIncludes are the include globs a config layer set that the compiled catalog does not have.
 // Only those are checked against files on disk: a compiled glob over names the agent chooses
-// (plans, notes, session files) would otherwise let one file named .env reject the whole config,
+// (todos, notes, session files) would otherwise let one file named .env reject the whole config,
 // and discovery still skips each denied file it reaches.
 func layerIncludes(eff *Effective, src *ResolvedSource) []string {
 	if eff.Catalog == nil {

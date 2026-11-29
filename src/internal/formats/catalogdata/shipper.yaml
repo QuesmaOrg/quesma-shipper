@@ -1,0 +1,15 @@
+spec_version: 1
+family: shipper
+display_name: Quesma Shipper
+sources:
+  - id: shipper-untracked
+    description: >-
+      One record per folder marked as not tracked with a .notrajectories file: the folder's
+      path, its git remotes as name, host and path, when the mark was first seen and whether it still
+      holds. Nothing else is read from inside the folder.
+    gather: metadata_only
+    # Written by the shipper from its own state file, never from a user file; the username
+    # placeholder is applied where the record is built.
+    scrub: false
+    artifact_class: context
+    emit: untracked

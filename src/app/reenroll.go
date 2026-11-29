@@ -14,6 +14,7 @@ import (
 	"github.com/QuesmaOrg/quesma-shipper/internal/engine"
 	"github.com/QuesmaOrg/quesma-shipper/internal/identity"
 	"github.com/QuesmaOrg/quesma-shipper/internal/platform"
+	"github.com/QuesmaOrg/quesma-shipper/internal/sources"
 )
 
 // The enrollment record commits the replacement last; an interrupted recovery remains revoked.
@@ -59,6 +60,10 @@ func reenroll(ctx context.Context, stateDir, server, token string, old *controlp
 		resp, endpoint, priv, err = enroll()
 	}
 	if err != nil {
+		return LoginResult{}, err
+	}
+	// Before the new identity commits: a folder that is tracked again is not named to the next organisation.
+	if err := sources.ForgetUnmarked(stateDir); err != nil {
 		return LoginResult{}, err
 	}
 	raw, err := platform.ReadPrivate(filepath.Join(pending, identity.FileName), 1<<20)

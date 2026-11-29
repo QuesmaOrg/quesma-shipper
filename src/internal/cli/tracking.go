@@ -18,6 +18,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/QuesmaOrg/quesma-shipper/app"
+	"github.com/QuesmaOrg/quesma-shipper/internal/config"
 	"github.com/QuesmaOrg/quesma-shipper/internal/sources"
 )
 
@@ -28,6 +29,11 @@ func trackingCmd() *cobra.Command {
 		Long: "What is collected, per agent and repository: size, what is still to be sent, when\n" +
 			"it was last used. Press `t` on a repository to stop collecting from it (a `.notrajectories`\n" +
 			"file is placed there, what was already sent stays sent) or to start again.\n\n" +
+			"A `.notrajectories` file stops the sessions run in that folder and, for Claude Code, the\n" +
+			"folder's memory, todos and file-history. The folder is remembered once a run has seen the\n" +
+			"file, so deleting the folder later does not send what its sessions left behind. That a\n" +
+			"folder is marked is itself reported to your organisation: its path and git remotes,\n" +
+			"nothing from inside.\n\n" +
 			"With folders, says for each whether sessions run there are collected, and why not.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
@@ -40,31 +46,45 @@ func trackingCmd() *cobra.Command {
 }
 
 func folderVerdicts(cmd *cobra.Command, args []string) error {
+	eff, paths, err := app.ResolveEffective()
+	if err != nil {
+		return err
+	}
+	out := cmd.OutOrStdout()
+	attr, pal := eff.Catalog.RepoFilter(paths.StateDir), paletteFor(out)
+	if err := attr.Err(); err != nil {
+		return err
+	}
 	dirs := make([]string, len(args))
 	for i, arg := range args {
 		abs, err := filepath.Abs(arg)
 		if err != nil {
 			return err
 		}
+		// Sessions record the folder they really ran in, so a link is answered for its target.
+		if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+			abs = resolved
+		}
 		if info, err := os.Stat(abs); err != nil || !info.IsDir() {
-			return fmt.Errorf("%s: no such directory", arg)
+			// A missing folder has an answer whenever collection would not track it.
+			if _, off := attr.Marker(abs); !off {
+				return fmt.Errorf("%s: no such directory", arg)
+			}
 		}
 		dirs[i] = abs
 	}
-	eff, _, err := app.ResolveEffective()
-	if err != nil {
-		return err
-	}
-	out := cmd.OutOrStdout()
-	attr, pal := eff.Catalog.RepoFilter(), paletteFor(out)
+	reported := slices.ContainsFunc(eff.Sources, func(s config.ResolvedSource) bool {
+		return s.ID == sources.UntrackedSourceID && s.Enabled
+	})
 	for _, dir := range dirs {
-		fmt.Fprint(out, folderVerdict(attr, dir, pal))
+		fmt.Fprint(out, folderVerdict(attr, dir, reported, pal))
 	}
 	return nil
 }
 
-// folderVerdict answers for sessions started in dir; a folder no agent has run in yet gets the same answer.
-func folderVerdict(attr *sources.RepoFilter, dir string, pal palette) string {
+// folderVerdict answers for sessions started in dir; a folder no agent has run in yet gets the
+// same answer. reported says the record of a marked folder is uploaded.
+func folderVerdict(attr *sources.RepoFilter, dir string, reported bool, pal palette) string {
 	name := styled(pal.bold, app.HomeTilde(dir), pal.reset)
 	marker, off := attr.Marker(dir)
 	if !off {
@@ -75,6 +95,11 @@ func folderVerdict(attr *sources.RepoFilter, dir string, pal palette) string {
 		}
 		return name + styled(pal.green, ": tracked", pal.reset) + "\n" + hint + "\n"
 	}
+	notTracked := name + styled(pal.yellow, ": not tracked", pal.reset) + "\n"
+	if r, deleted := attr.Remembered(dir); deleted {
+		return notTracked + "  " + rememberedReason(r.Dir, dir) + "\n" +
+			"  to track again: create " + app.HomeTilde(r.Dir) + " again without a .notrajectories file\n"
+	}
 	where := ""
 	if at := filepath.Dir(marker); at != dir {
 		where = " (main checkout)"
@@ -82,9 +107,35 @@ func folderVerdict(attr *sources.RepoFilter, dir string, pal palette) string {
 			where = " (parent folder)"
 		}
 	}
-	return name + styled(pal.yellow, ": not tracked", pal.reset) + "\n" +
+	verdict := notTracked +
 		"  because of " + app.HomeTilde(marker) + where + "\n" +
 		"  to track again: remove that file\n"
+	if r, ok := attr.Reported(dir); ok && reported {
+		verdict += "  " + reportedLine(r) + "\n"
+	}
+	return verdict
+}
+
+// rememberedReason says what is known of a folder not tracked with no marker on disk; it names the
+// missing folder only when that is another one than asked about.
+func rememberedReason(gone, asked string) string {
+	if gone == asked {
+		return "remembered: it was marked when last seen, and is gone"
+	}
+	return "remembered: " + app.HomeTilde(gone) + " was marked when last seen, and is gone"
+}
+
+// A run sees a marker only through a file it attributes to the folder, hence "once a run sees".
+func reportedLine(r sources.UntrackedFolder) string {
+	line := "reported to your organisation once a run sees the marker: the path " + app.HomeTilde(r.Dir)
+	if len(r.Remotes) > 0 {
+		remotes := make([]string, len(r.Remotes))
+		for i, rem := range r.Remotes {
+			remotes[i] = rem.Host + "/" + rem.Path
+		}
+		line += " and its git remotes (" + strings.Join(remotes, ", ") + ")"
+	}
+	return line + ", nothing from inside"
 }
 
 func table(heads []string, right []bool, nameCol int, rows [][]string, rowStyle []string, pal palette) string {
@@ -317,7 +368,10 @@ func (b *browser) refresh() error {
 		return err
 	}
 	if b.attr == nil {
-		b.attr = eff.Catalog.RepoFilter()
+		b.attr = eff.Catalog.RepoFilter(paths.StateDir)
+		if err := b.attr.Err(); err != nil {
+			return err
+		}
 	}
 	b.rows = app.Survey(eff, paths, b.attr)
 	if b.agent() == nil {
@@ -459,6 +513,11 @@ func (b *browser) toggle() error {
 	if !r.Off {
 		b.status = ""
 		return b.attr.Untrack(r.Dir)
+	}
+	// No marker is left to remove: the folder on disk decides, so it has to come back without one.
+	if rec, deleted := b.attr.Remembered(r.Dir); deleted {
+		b.status, b.statusStyle = "not tracked because "+app.HomeTilde(rec.Dir)+" was marked when last seen and is gone, it is tracked again once that folder exists without a .notrajectories file", b.pal.dim
+		return nil
 	}
 	own := sources.MarkerPath(r.Dir)
 	if !slices.Contains(r.Markers, own) {
