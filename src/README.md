@@ -119,7 +119,7 @@ OpenCode and Hermes export selected session records as scrubbed JSONL, including
 committed WAL changes. Database files and credentials are not uploaded. Each
 snapshot is capped at 64 MiB by default; unchanged snapshots are not uploaded again.
 
-A repository marked as not tracked (an empty `.notrajectories` file in it) is matched through the folder the session ran in. For Copilot Chat this is the folder VS Code opened; in a multi-root workspace a mark on any of its folders applies. Chats from a remote VS Code window (SSH, WSL, dev container) name a folder on another machine, so they ship without a repository and a mark there does not apply.
+A repository marked as not tracked (a `.notrajectories` file in it, empty or holding a reason) is matched through the folder the session ran in. For Copilot Chat this is the folder VS Code opened; in a multi-root workspace a mark on any of its folders applies. Chats from a remote VS Code window (SSH, WSL, dev container) name a folder on another machine, so they ship without a repository and a mark there does not apply.
 
 For Claude Code the mark also stops the folder's memory, todos and file-history. Memory is matched
 through its project directory: a transcript still in it, else a directory name recorded for a
@@ -177,15 +177,21 @@ dropped.
 These records are produced by the shipper itself:
 
 - **Folders not tracked.** The `shipper-untracked` source uploads one small record per folder a
-  run has seen marked: its path with the username replaced by a placeholder, the repository's git
-  remotes as name, host and path (none for a plain folder), `marked` or `folder_gone`,
-  since when, when the mark was first seen, and a random value that keeps the object's hashes from being
-  guessed from the path. Nothing else is read from inside the folder. A record is sent again when
-  its status changes; a changed remote is reported with the next status change. It counts against
-  `max_files_per_run` like any file, skips scrubbing and ships encrypted. This
-  reverses earlier builds, which reported nothing about a marked folder: the first run of this
-  build that sees an existing marker uploads its record with no action by the developer. Without a
-  key, the number of records of an install is visible, their content is not. `enabled: false` for the source stops the records, not the marks.
+  run has seen marked: a random id generated once on this machine, any text written in the
+  `.notrajectories` file as the reason, `marked` or `folder_gone`, since when, and when the mark
+  was first seen. Not the folder's path or name, not its git remotes, nothing else from inside it;
+  the object is named by the id. The reason is at most the file's first 1024 bytes, trimmed; a
+  longer file is cut at white space and the record says `reason_truncated`. It is scrubbed like
+  everything sent (secrets, the username placeholder), and kept as written in `fingerprints.json`
+  so a folder deleted while marked still reports it. A marker that is a link, not a regular file
+  or unreadable gives no reason. A record is sent again when its status or its reason changes. It
+  counts against `max_files_per_run` like any file and ships encrypted. This reverses earlier
+  builds, which reported nothing about a marked folder: the first run of this build that sees an
+  existing marker uploads that one folder is marked, and whatever text that file already holds,
+  with no action by the developer. Without a key, the number of records of an install is visible,
+  their content is not. With it, a reader learns how many folders an install marked, when, and
+  the reasons given; which folder an id stands for is known only on the machine. `enabled: false`
+  for the source stops the records, not the marks.
 - **Account and usage history.** Independent Claude Code, Codex, and Cursor collectors upload
   account metadata and provider usage JSON in UTC buckets matching the collection interval (default
   15 minutes), only when it changed since the last upload, and at least once per UTC day. Unknown

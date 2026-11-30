@@ -43,6 +43,7 @@ type RepoFilter struct {
 
 	// folders is the folders remembered as not tracked, by Dir; see untracked.go.
 	folders    map[string]*UntrackedFolder
+	missing    map[string]bool
 	reconciled bool
 	now        func() time.Time
 
@@ -83,7 +84,7 @@ func (c *Compiled) RepoFilter(remembered []UntrackedFolder) *RepoFilter {
 
 func newRepoFilter(probe *CWDProbe, git bool, home string) *RepoFilter {
 	return &RepoFilter{probe: probe, git: git, home: home, cwds: map[string]string{}, scopes: map[string]gitScope{}, repos: map[string]*formats.Repository{}, anchored: map[string][]string{},
-		folders: map[string]*UntrackedFolder{}, now: time.Now, sessions: map[string]*sessionIndex{}}
+		folders: map[string]*UntrackedFolder{}, missing: map[string]bool{}, now: time.Now, sessions: map[string]*sessionIndex{}}
 }
 
 // CWD is the working directory a candidate's session ran in, or "" when none was found,

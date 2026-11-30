@@ -32,8 +32,9 @@ func trackingCmd() *cobra.Command {
 			"A `.notrajectories` file stops the sessions run in that folder and, for Claude Code, the\n" +
 			"folder's memory, todos and file-history. The folder is remembered once a run has seen the\n" +
 			"file, so deleting the folder later does not send what its sessions left behind. That a\n" +
-			"folder is marked is itself reported to your organisation: its path and git remotes,\n" +
-			"nothing from inside. Removing the file is not reported. A folder marked only after its\n" +
+			"folder is marked is itself reported to your organisation, with any text in the file as\n" +
+			"the reason (at most 1024 bytes, scrubbed like everything sent): not its path, its git\n" +
+			"remotes or its contents. Removing the file is not reported. A folder marked only after its\n" +
 			"Claude Code transcripts were cleaned up is never seen marked, so its memory is sent.\n\n" +
 			"With folders, says for each whether sessions run there are collected, and why not.",
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -52,10 +53,7 @@ func folderVerdicts(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	out := cmd.OutOrStdout()
-	attr, pal := app.PeekFilter(eff, paths), paletteFor(out)
-	reported := slices.ContainsFunc(eff.Sources, func(s config.ResolvedSource) bool {
-		return s.ID == sources.UntrackedSourceID && s.Enabled
-	})
+	attr, pal, reported := app.PeekFilter(eff, paths), paletteFor(out), recordReported(eff)
 	// Nothing is printed unless every folder has an answer.
 	var verdicts strings.Builder
 	for _, arg := range args {
@@ -77,6 +75,15 @@ func folderVerdicts(cmd *cobra.Command, args []string) error {
 	}
 	fmt.Fprint(out, verdicts.String())
 	return nil
+}
+
+// A run sees a marker only through a file it attributes to the folder, hence "once a run sees".
+const reportedNote = "reported to your organisation once a run sees the marker: that a folder is marked, and any text in the .notrajectories file as the reason; not its path or contents"
+
+func recordReported(eff *config.Effective) bool {
+	return slices.ContainsFunc(eff.Sources, func(s config.ResolvedSource) bool {
+		return s.ID == sources.UntrackedSourceID && s.Enabled
+	})
 }
 
 // folderVerdict answers for sessions started in dir; a folder no agent has run in yet gets the
@@ -112,19 +119,10 @@ func folderVerdict(attr *sources.RepoFilter, dir string, reported bool, pal pale
 	verdict := notTracked +
 		"  because of " + app.HomeTilde(marker) + where + "\n" +
 		"  to track again: remove that file\n"
-	if !reported {
-		return verdict
+	if reported {
+		verdict += "  " + reportedNote + "\n"
 	}
-	// A run sees a marker only through a file it attributes to the folder, hence "once a run sees".
-	verdict += "  reported to your organisation once a run sees the marker: the path " + app.HomeTilde(r.Dir)
-	if len(r.Remotes) > 0 {
-		remotes := make([]string, len(r.Remotes))
-		for i, rem := range r.Remotes {
-			remotes[i] = rem.Host + "/" + rem.Path
-		}
-		verdict += " and its git remotes (" + strings.Join(remotes, ", ") + ")"
-	}
-	return verdict + ", nothing from inside\n"
+	return verdict
 }
 
 func table(heads []string, right []bool, nameCol int, rows [][]string, rowStyle []string, pal palette) string {
@@ -338,6 +336,8 @@ type browser struct {
 	attr *sources.RepoFilter
 	rows []app.AgentRow
 	pal  palette
+	// reported says the record of a marked folder is uploaded.
+	reported bool
 
 	open        string
 	sel         int
@@ -359,6 +359,7 @@ func (b *browser) refresh() error {
 	if b.attr == nil {
 		b.attr = app.PeekFilter(eff, paths)
 	}
+	b.reported = recordReported(eff)
 	b.rows = app.Survey(eff, paths, b.attr)
 	if b.agent() == nil {
 		b.open = ""
@@ -498,6 +499,9 @@ func (b *browser) toggle() error {
 	}
 	if !r.Off {
 		b.status = ""
+		if b.reported {
+			b.status, b.statusStyle = reportedNote, b.pal.dim
+		}
 		return b.attr.Untrack(r.Dir)
 	}
 	// No marker is left to remove: the folder on disk decides, so it has to come back without one.

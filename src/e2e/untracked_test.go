@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/QuesmaOrg/quesma-shipper/internal/engine"
-	"github.com/QuesmaOrg/quesma-shipper/internal/formats"
 	"github.com/QuesmaOrg/quesma-shipper/internal/transforms"
 )
 
@@ -34,13 +33,13 @@ func fingerprints(t *testing.T, w *world) string {
 	return string(raw)
 }
 
-// stageMarkedRepo is a marked checkout with a remote, under a folder named after the OS user so
-// the record has a name to replace, with a session run in it and what Claude Code keeps for it.
+// stageMarkedRepo is a marked checkout with a remote, with a session run in it and what Claude Code
+// keeps for it. The marker's text names the OS user and holds a token, for the scrubber to take out.
 func stageMarkedRepo(t *testing.T, w *world, username string) string {
 	t.Helper()
 	repo := filepath.Join(w.Home, username, "ledgerkeep")
 	stageAbs(t, filepath.Join(repo, ".git", "config"), "[remote \"origin\"]\n\turl = https://jane:ghp_secret@github.com/acme/ledgerkeep.git\n")
-	stageAbs(t, filepath.Join(repo, ".notrajectories"), "")
+	stageAbs(t, filepath.Join(repo, ".notrajectories"), "client work of "+username+", token "+seededGitHubToken+"\n")
 	stageAbs(t, filepath.Join(repo, "balances.py"), "finmarker = 1\n")
 	stageFile(t, w, ".claude/projects/p-fin/"+markedSessionID+".jsonl",
 		fmt.Sprintf(`{"type":"user","sessionId":%q,"cwd":%q,"message":{"role":"user","content":"finmarker-transcript"}}`+"\n", markedSessionID, repo))
@@ -75,16 +74,14 @@ func assertNothingFromTheMarkedFolder(t *testing.T, w *world) {
 }
 
 type untrackedLine struct {
-	Record     string `json:"record"`
-	Version    int    `json:"version"`
-	Folder     string `json:"folder"`
-	Repository *struct {
-		Remotes []formats.Remote `json:"remotes"`
-	} `json:"repository"`
-	Status    string `json:"status"`
-	Since     string `json:"since"`
-	FirstSeen string `json:"first_seen"`
-	Nonce     string `json:"nonce"`
+	Record          string `json:"record"`
+	Version         int    `json:"version"`
+	ID              string `json:"id"`
+	Reason          string `json:"reason"`
+	ReasonTruncated bool   `json:"reason_truncated"`
+	Status          string `json:"status"`
+	Since           string `json:"since"`
+	FirstSeen       string `json:"first_seen"`
 }
 
 // theRecord is the one shipper-untracked object in the store, decoded strictly.
@@ -105,7 +102,8 @@ func theRecord(t *testing.T, w *world) (object, untrackedLine) {
 
 // T1, T3, T6, D3 through the real command tree and the protocol peer. A marked folder sends
 // nothing, transcripts or context, and is reported by one object the control plane authorizes
-// like any other, with nothing of the folder readable without the key. Deleted, it still sends
+// like any other: a random id and the marker's text, scrubbed like everything sent, with no path,
+// remote or name of the folder in it, and nothing readable without the key. Deleted, it still sends
 // nothing, even after a state reset, and the record is rewritten once. Back without the marker it
 // is collected again, and nothing more is reported about it.
 func TestAMarkedFolderIsReportedAndStaysOutOfTheArchive(t *testing.T) {
@@ -123,19 +121,19 @@ func TestAMarkedFolderIsReportedAndStaysOutOfTheArchive(t *testing.T) {
 	if !regexp.MustCompile(`^` + regexp.QuoteMeta(w.KeyRoot) + `/mirror/source=shipper-untracked/[0-9a-f]{64}\.age$`).MatchString(o.Key) {
 		t.Errorf("key %s is not a mirror key of the source", o.Key)
 	}
-	if m := o.Manifest; m.Gather != "metadata_only" || m.ArtifactClass != "context" || m.SourceFamily != "shipper" || m.Repository != nil || m.Redaction != nil ||
-		!regexp.MustCompile(`^untracked/[0-9a-f]{32}\.jsonl$`).MatchString(m.NativePath) || m.SourceHash != transforms.Hash(o.Payload) || m.SourceHash != m.ShippedHash ||
+	if m := o.Manifest; m.Gather != "metadata_only" || m.ArtifactClass != "context" || m.SourceFamily != "shipper" || m.Repository != nil ||
+		m.Redaction == nil || m.Redaction.RuleHits["github-pat"] != 1 || m.Redaction.RuleHits["generic-entropy"] != 0 ||
+		m.NativePath != "untracked/"+line.ID+".jsonl" || m.ShippedHash != transforms.Hash(o.Payload) || m.SourceHash == m.ShippedHash ||
 		m.PayloadMTime == nil || m.PayloadMTime.UTC().Format("2006-01-02T15:04:05Z") != line.Since {
-		t.Errorf("manifest %+v, want an unscrubbed metadata_only object with no repository block, dated since", m)
+		t.Errorf("manifest %+v, want a scrubbed metadata_only object named by the id, with no repository block, dated since", m)
 	}
-	folder := formats.ApplyUserPlaceholder(repo, user)
-	if line.Record != "untracked_folder" || line.Version != 1 || line.Folder != folder || !strings.Contains(folder, "__USER__") || line.Status != "marked" ||
-		line.Since != line.FirstSeen || len(line.Nonce) != 32 || line.Repository == nil || len(line.Repository.Remotes) != 1 ||
-		line.Repository.Remotes[0] != (formats.Remote{Name: "origin", Host: "github.com", Path: "acme/ledgerkeep"}) {
+	if !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(line.ID) || !strings.Contains(fingerprints(t, w), `"nonce": "`+line.ID+`"`) ||
+		line.Record != "untracked_folder" || line.Version != 1 || line.Status != "marked" || line.Since != line.FirstSeen || line.ReasonTruncated ||
+		line.Reason != "client work of __USER__, token __REDACTED:github-pat__" {
 		t.Errorf("record %s", o.Payload)
 	}
-	for _, inside := range []string{"ghp_secret", "jane", "balances", user} {
-		if strings.Contains(string(o.Payload), inside) {
+	for _, inside := range []string{seededGitHubToken, user, "ledgerkeep", "acme", "github.com", "ghp_secret", "jane", "balances", filepath.Base(w.Home)} {
+		if strings.Contains(string(o.Payload)+o.Manifest.NativePath, inside) {
 			t.Errorf("%q reached the record: %s", inside, o.Payload)
 		}
 	}
@@ -144,7 +142,7 @@ func TestAMarkedFolderIsReportedAndStaysOutOfTheArchive(t *testing.T) {
 		for k, v := range put.Headers {
 			plain += " " + k + "=" + v
 		}
-		for _, private := range []string{"ledgerkeep", "acme", "github.com", line.Nonce} {
+		for _, private := range []string{"ledgerkeep", "acme", "github.com", line.ID} {
 			if put.Key == o.Key && strings.Contains(plain, private) {
 				t.Errorf("%q is readable without a key: %s", private, plain)
 			}
@@ -162,8 +160,8 @@ func TestAMarkedFolderIsReportedAndStaysOutOfTheArchive(t *testing.T) {
 	runOneShot(t)
 	assertNothingFromTheMarkedFolder(t, w)
 	after, gone := theRecord(t, w)
-	if after.Key != o.Key || gone.Status != "folder_gone" || gone.Nonce != line.Nonce || gone.FirstSeen != line.FirstSeen || gone.Folder != folder || w.store.versions(o.Key) != 2 || !strings.Contains(fingerprints(t, w), `"status": "gone"`) {
-		t.Errorf("after the folder was deleted: %s on %s with %d versions, want folder_gone once on the first key", after.Payload, after.Key, w.store.versions(o.Key))
+	if after.Key != o.Key || gone.Status != "folder_gone" || gone.ID != line.ID || gone.FirstSeen != line.FirstSeen || gone.Reason != line.Reason || w.store.versions(o.Key) != 2 || !strings.Contains(fingerprints(t, w), `"status": "gone"`) {
+		t.Errorf("after the folder was deleted: %s on %s with %d versions, want folder_gone once on the first key, with the reason it had", after.Payload, after.Key, w.store.versions(o.Key))
 	}
 	if got := summary(t, runOneShot(t)); got["shipped"] != 0 || w.store.versions(o.Key) != 2 {
 		t.Errorf("a run after that: %v with %d versions", got, w.store.versions(o.Key))
@@ -204,7 +202,7 @@ func TestTrackingAnswersForAMarkedAndADeletedFolderUntilTheDocumentIsLost(t *tes
 	}
 	shown := "~/" + user + "/ledgerkeep"
 	marked := shown + ": not tracked\n  because of " + shown + "/.notrajectories\n  to track again: remove that file\n" +
-		"  reported to your organisation once a run sees the marker: the path " + shown + " and its git remotes (github.com/acme/ledgerkeep), nothing from inside\n"
+		"  reported to your organisation once a run sees the marker: that a folder is marked, and any text in the .notrajectories file as the reason; not its path or contents\n"
 	for _, arg := range []string{repo, link} {
 		if got := run(t, "tracking", arg); got != marked {
 			t.Errorf("tracking %s:\n got %q\nwant %q", arg, got, marked)
@@ -295,7 +293,7 @@ func TestTrackingHelpStatesWhatAMarkDoes(t *testing.T) {
 	for _, want := range []string{
 		"A .notrajectories file stops the sessions run in that folder and, for Claude Code, the\nfolder's memory, todos and file-history.",
 		"The folder is remembered once a run has seen the\nfile, so deleting the folder later does not send what its sessions left behind.",
-		"That a\nfolder is marked is itself reported to your organisation: its path and git remotes,\nnothing from inside.",
+		"That a\nfolder is marked is itself reported to your organisation, with any text in the file as\nthe reason (at most 1024 bytes, scrubbed like everything sent): not its path, its git\nremotes or its contents.",
 		"what was already sent stays sent",
 	} {
 		if !strings.Contains(out, want) {

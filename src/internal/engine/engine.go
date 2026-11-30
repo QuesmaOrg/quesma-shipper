@@ -281,7 +281,6 @@ func Run(ctx context.Context, st *Store, o Options) (rep Report, err error) {
 			Deny:     o.Plan.Deny,
 			Ignore:   o.Plan.Ignore,
 			StateDir: o.Plan.StateDir,
-			Username: o.user,
 			Now:      o.Now,
 			Interval: o.Plan.Interval,
 			Context:  ctx,

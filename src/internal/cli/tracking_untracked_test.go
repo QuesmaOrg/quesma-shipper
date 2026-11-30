@@ -61,19 +61,19 @@ func write(t *testing.T, path, body string) {
 }
 
 // A tracked folder is told how to stop, at the repository when it is inside one. A marked folder
-// is told which file does it and what leaves the machine about it: its path and its remotes, with
-// the values, and nothing when the record is switched off.
+// is told which file does it and what leaves the machine about it: that it is marked and the
+// file's text, never its path or remote, and nothing when the record is switched off. Pressing t
+// to stop tracking says the same.
 func TestFolderVerdict(t *testing.T) {
 	home, _, filter := trackingHome(t)
-	api, notes, mirror, hot := filepath.Join(home, "git", "api"), filepath.Join(home, "notes"), filepath.Join(home, "git", "mirror"), filepath.Join(home, "wt", "hot")
+	api, notes, hot := filepath.Join(home, "git", "api"), filepath.Join(home, "notes"), filepath.Join(home, "wt", "hot")
 	write(t, filepath.Join(api, "pkg", "x.go"), "")
 	write(t, filepath.Join(api, ".git", "config"), "[remote \"origin\"]\n\turl = https://jane:ghp_secret@github.com/acme/api.git\n")
 	write(t, filepath.Join(api, ".git", "worktrees", "hot", "commondir"), "../..\n")
 	write(t, filepath.Join(hot, ".git"), "gitdir: "+filepath.Join(api, ".git", "worktrees", "hot")+"\n")
-	write(t, filepath.Join(mirror, ".git", "config"), "[remote \"origin\"]\n\turl = git@github.com:acme/mirror.git\n[remote \"upstream\"]\n\turl = https://gitlab.com/core/mirror\n")
 	write(t, filepath.Join(notes, "x.md"), "")
 	attr := filter()
-	apiT, notesT, mirrorT := tilde("/git/api"), tilde("/notes"), tilde("/git/mirror")
+	apiT, notesT := tilde("/git/api"), tilde("/notes")
 	if got, want := folderVerdict(attr, notes, true, palette{}), notesT+": tracked\n  to stop: add an empty file "+tilde("/notes/.notrajectories")+"\n"; got != want {
 		t.Errorf("a tracked folder:\n got %q\nwant %q", got, want)
 	}
@@ -81,21 +81,21 @@ func TestFolderVerdict(t *testing.T) {
 		t.Errorf("a folder inside a checkout should be pointed at the repository's marker:\n%s", got)
 	}
 
-	for _, dir := range []string{api, notes, mirror} {
-		if err := attr.Untrack(dir); err != nil {
-			t.Fatal(err)
+	const head, again = ": not tracked\n  because of ", "\n  to track again: remove that file\n"
+	const reported = "  reported to your organisation once a run sees the marker: that a folder is marked, and any text in the .notrajectories file as the reason; not its path or contents\n"
+	for i, dir := range []string{api, notes} {
+		b := &browser{rows: []app.AgentRow{{Family: "claude-code", Repos: []app.RepoRow{{Dir: dir}}}}, attr: attr, open: "claude-code", reported: i == 0}
+		if err := b.toggle(); err != nil || b.status != []string{strings.TrimSpace(reported), ""}[i] {
+			t.Fatalf("t on a tracked folder, record source enabled=%v: %v, status %q", b.reported, err, b.status)
 		}
 	}
-	const head, again, reported = ": not tracked\n  because of ", "\n  to track again: remove that file\n", "  reported to your organisation once a run sees the marker: the path "
-	apiReported := reported + apiT + " and its git remotes (github.com/acme/api), nothing from inside\n"
 	for _, c := range []struct {
 		name, dir, want string
 	}{
-		{"a repository", api, apiT + head + tilde("/git/api/.notrajectories") + again + apiReported},
-		{"a folder inside it", filepath.Join(api, "pkg"), tilde("/git/api/pkg") + head + tilde("/git/api/.notrajectories") + " (parent folder)" + again + apiReported},
-		{"a worktree of it", hot, tilde("/wt/hot") + head + tilde("/git/api/.notrajectories") + " (main checkout)" + again + apiReported},
-		{"a plain folder", notes, notesT + head + tilde("/notes/.notrajectories") + again + reported + notesT + ", nothing from inside\n"},
-		{"two remotes", mirror, mirrorT + head + tilde("/git/mirror/.notrajectories") + again + reported + mirrorT + " and its git remotes (github.com/acme/mirror, gitlab.com/core/mirror), nothing from inside\n"},
+		{"a repository", api, apiT + head + tilde("/git/api/.notrajectories") + again + reported},
+		{"a folder inside it", filepath.Join(api, "pkg"), tilde("/git/api/pkg") + head + tilde("/git/api/.notrajectories") + " (parent folder)" + again + reported},
+		{"a worktree of it", hot, tilde("/wt/hot") + head + tilde("/git/api/.notrajectories") + " (main checkout)" + again + reported},
+		{"a plain folder", notes, notesT + head + tilde("/notes/.notrajectories") + again + reported},
 	} {
 		if got := folderVerdict(attr, c.dir, true, palette{}); got != c.want {
 			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
@@ -106,6 +106,13 @@ func TestFolderVerdict(t *testing.T) {
 	}
 	if got := folderVerdict(attr, filepath.Join(home, "git"), true, palette{}); strings.Contains(got, "reported") || !strings.Contains(got, ": tracked\n") {
 		t.Errorf("a marker in a folder below must not count, and a tracked folder has nothing reported:\n%s", got)
+	}
+
+	// The browser takes this from the configuration, where the record source is on by default.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if b := (&browser{}); b.refresh() != nil || !b.reported {
+		t.Error("the browser did not learn that the record is reported")
 	}
 }
 

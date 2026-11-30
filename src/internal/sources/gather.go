@@ -270,9 +270,6 @@ type Request struct {
 	// StateDir is the ONLY place a primitive may write its derived artifacts, never inside an agent's store.
 	StateDir string
 
-	// Username is the OS user a generated record swaps for the path placeholder; the engine's own value, so record and manifest agree.
-	Username string
-
 	Now      func() time.Time
 	Interval time.Duration
 

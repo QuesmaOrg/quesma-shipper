@@ -28,8 +28,6 @@ var canaryUnscrubbed = map[string]string{
 	"codex-account":  "scrub: false, account and usage snapshots fetched from the provider, not user files",
 	"cursor-account": "scrub: false, account and usage snapshots fetched from the provider, not user files",
 	"cursor-usage":   "scrub: false, usage events fetched from the provider, not user files",
-	// Pinned by TestUntrackedRecordIsExactlyTheWireLine: only a path, remotes without credentials and timestamps.
-	"shipper-untracked": "scrub: false, a shipper-authored fact built from its own state file, never a user file",
 }
 
 const canaryUUID = "0199cccc-dddd-7eee-8fff-000011112222"
@@ -104,6 +102,12 @@ var canaryFixtures = map[string]func(t *testing.T, home string){
 		writeFile(t, filepath.Join(root, "todos", canaryUUID+"-agent.json"),
 			[]byte(`[{"content":`+jsonString(canaryText())+`,"status":"pending"}]`))
 		writeFile(t, filepath.Join(root, "file-history", canaryUUID, "0f2c6e18461d6b17@v1"), []byte(canaryText()))
+	},
+	// The record's reason is the marker's text; the session is what lets a run see the marker.
+	"shipper-untracked": func(t *testing.T, home string) {
+		dir := filepath.Join(home, "work", "client")
+		writeFile(t, filepath.Join(dir, ".notrajectories"), []byte(canaryText()))
+		writeFile(t, filepath.Join(home, ".claude", "projects", "-work-client", "s.jsonl"), []byte(session(dir)))
 	},
 	"claude-code-settings": func(t *testing.T, home string) {
 		root := filepath.Join(home, ".claude")
@@ -260,7 +264,7 @@ func TestEveryCatalogSourceScrubsItsCanary(t *testing.T) {
 		return
 	}
 
-	f := newFixture(t)
+	f, withFilter := trackingFixture(t)
 	// Roots resolve against what exists, so the fixtures go down first.
 	for _, write := range canaryFixtures {
 		write(t, f.home)
@@ -271,6 +275,7 @@ func TestEveryCatalogSourceScrubsItsCanary(t *testing.T) {
 	})
 
 	rep := f.runWith(func(o *engine.Options) {
+		withFilter(o)
 		o.Unbounded = true
 		o.Env = env
 		o.Enrichers = transforms.NewRegistry(&fixtureEnricher{Enricher: cursorjoin.New(), db: cursorCanaryDB(f.home)})

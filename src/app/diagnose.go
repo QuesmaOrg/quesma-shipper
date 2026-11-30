@@ -62,7 +62,6 @@ func Diagnose(ctx context.Context, build Build, verbose bool) *Report {
 	// A ledger that cannot be loaded remembers no folder; the local state row says it is unreadable.
 	trackFilter := eff.Catalog.RepoFilter(doc.Untracked)
 	var probes, agentProbes []sourceProbe
-	username := engine.UsernameFromStateDir(paths.StateDir)
 	for _, src := range eff.Sources {
 		pr := sourceProbe{src: src}
 		if src.Enabled {
@@ -71,7 +70,7 @@ func Diagnose(ctx context.Context, build Build, verbose bool) *Report {
 			} else {
 				pr.d, pr.err = prim.Discover(sources.Request{
 					Source: src, All: eff.Sources, Deny: eff.Deny, Ignore: trackFilter,
-					StateDir: paths.StateDir, Username: username,
+					StateDir: paths.StateDir,
 				})
 			}
 			if pr.err == nil && docErr == nil {

@@ -130,7 +130,7 @@
           "enum": ["marked", "gone"]
         },
         "since": {
-          "description": "When the status last changed, UTC.",
+          "description": "When the status or the reason last changed, UTC.",
           "type": "string",
           "format": "date-time"
         },
@@ -140,23 +140,18 @@
           "format": "date-time"
         },
         "nonce": {
-          "description": "128 random bits, generated once, so the hashes of the uploaded record cannot be guessed from the path.",
+          "description": "128 random bits, generated once: the id the uploaded record carries and the name of its object, in place of the path.",
           "type": "string",
           "pattern": "^[0-9a-fA-F]{32}$"
         },
-        "remotes": {
-          "description": "The repository's git remotes as read while the folder was there, user and token dropped.",
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": ["name", "host", "path"],
-            "additionalProperties": false,
-            "properties": {
-              "name": { "type": "string" },
-              "host": { "type": "string" },
-              "path": { "type": "string" }
-            }
-          }
+        "reason": {
+          "description": "The marker file's text as last read: trimmed, at most its first 1024 bytes. Absent for an empty or unreadable marker. Kept so a folder deleted while marked still reports it.",
+          "type": "string",
+          "maxLength": 1024
+        },
+        "reason_truncated": {
+          "description": "True when the marker file held more than the 1024 bytes read.",
+          "type": "boolean"
         },
         "project_dirs": {
           "description": "Claude Code project directory names seen attributing to this folder, kept literally, and the name of dir itself. A project directory with no transcript left is matched against these.",

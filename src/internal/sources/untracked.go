@@ -1,7 +1,7 @@
 package sources
 
 // Folders seen carrying a .notrajectories marker are remembered, so a marked folder that is later
-// deleted stays not tracked while it is absent. This package reads and writes no file for it: the
+// deleted stays not tracked while it is absent. This package keeps no file for it: the
 // records are handed in and read back, and the engine keeps them in fingerprints.json.
 
 import (
@@ -9,11 +9,11 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -21,8 +21,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
-	"github.com/QuesmaOrg/quesma-shipper/internal/formats"
+	"github.com/QuesmaOrg/quesma-shipper/internal/platform"
 )
 
 // A remembered folder's status at last sight; gone means absent after being marked.
@@ -37,9 +38,11 @@ type UntrackedFolder struct {
 	Status    string    `json:"status"`
 	Since     time.Time `json:"since"`
 	FirstSeen time.Time `json:"first_seen"`
-	// Nonce is random per record, so the uploaded record's hashes cannot be guessed from the path.
-	Nonce   string           `json:"nonce"`
-	Remotes []formats.Remote `json:"remotes,omitempty"`
+	// Nonce is random per record and the only name the uploaded record has for the folder.
+	Nonce string `json:"nonce"`
+	// Reason is the marker file's text as last read, kept so a deleted folder still reports it.
+	Reason          string `json:"reason,omitempty"`
+	ReasonTruncated bool   `json:"reason_truncated,omitempty"`
 	// ProjectDirs are the Claude Code project directory names seen attributing here, and Dir's own.
 	ProjectDirs []string `json:"project_dirs,omitempty"`
 }
@@ -59,6 +62,8 @@ func ValidateUntracked(records []UntrackedFolder) error {
 			problem = "since or first_seen is missing"
 		case err != nil || len(nonce) != 16:
 			problem = "nonce is not 32 hexadecimal characters"
+		case len(r.Reason) > reasonBytes || !utf8.ValidString(r.Reason):
+			problem = "reason is over 1024 bytes or not UTF-8"
 		case slices.ContainsFunc(r.ProjectDirs, func(p string) bool { return p == "" || strings.ContainsAny(p, `/\`) }):
 			problem = "project_dirs holds a name that is empty or a path"
 		case seen[r.Dir]:
@@ -81,23 +86,47 @@ func (f *RepoFilter) stamp() time.Time { return f.now().UTC().Truncate(time.Seco
 
 func (f *RepoFilter) observe(dir string) *UntrackedFolder {
 	r := f.folders[dir]
-	switch {
-	case r == nil:
+	if r == nil {
 		var nonce [16]byte
 		_, _ = rand.Read(nonce[:])
-		now := f.stamp()
-		r = &UntrackedFolder{Dir: dir, Status: FolderMarked, Since: now, FirstSeen: now, Nonce: hex.EncodeToString(nonce[:])}
+		r = &UntrackedFolder{Dir: dir, FirstSeen: f.stamp(), Nonce: hex.EncodeToString(nonce[:])}
 		f.folders[dir] = r
-	case r.Status != FolderMarked:
-		r.Status, r.Since = FolderMarked, f.stamp()
 	}
-	// Read while the repository is there: a deleted folder has no config left to ask.
-	r.Remotes = nil
-	if repo := f.repositoryAt(f.scopeOf(dir)); repo != nil {
-		r.Remotes = repo.Remotes
+	if r.Status != FolderMarked {
+		f.mark(r)
 	}
 	r.ProjectDirs = insertSorted(r.ProjectDirs, encodeProjectDir(dir))
 	return r
+}
+
+// mark records a marker on disk; since moves when the status or the reason changed, which re-sends the record.
+func (f *RepoFilter) mark(r *UntrackedFolder) {
+	reason, cut := readReason(r.Dir)
+	if r.Status != FolderMarked || reason != r.Reason || cut != r.ReasonTruncated {
+		r.Status, r.Reason, r.ReasonTruncated, r.Since = FolderMarked, reason, cut, f.stamp()
+	}
+}
+
+const reasonBytes = 1024
+
+// readReason is the marker's text, never read through a link; a marker that cannot be read gives none.
+func readReason(dir string) (reason string, cut bool) {
+	// Lstat first: opening a fifo would wait for its writer.
+	if info, err := os.Lstat(MarkerPath(dir)); err != nil || !info.Mode().IsRegular() {
+		return "", false
+	}
+	file, _, err := platform.Open(MarkerPath(dir))
+	if err != nil {
+		return "", false
+	}
+	defer file.Close()
+	head := make([]byte, reasonBytes+1)
+	n, _ := io.ReadFull(file, head)
+	if cut = n > reasonBytes; cut {
+		// The word the cut would split goes too: half a token is a secret no scrub rule matches.
+		n = max(bytes.LastIndexAny(head, " \t\r\n"), 0)
+	}
+	return strings.TrimSpace(strings.ToValidUTF8(string(head[:n]), "")), cut
 }
 
 // insertSorted never writes into list: records handed out share their slices with the live ones.
@@ -117,11 +146,20 @@ func (f *RepoFilter) remembered(dir string) *UntrackedFolder {
 		if !above || best != nil && len(r.Dir) <= len(best.Dir) {
 			continue
 		}
-		if _, err := os.Lstat(r.Dir); absent(err) {
+		if f.gone(r.Dir) {
 			best = r
 		}
 	}
 	return best
+}
+
+// gone asks the disk once per filter about a folder found absent; one that is there is asked again, or deleting it mid-run would send what it left behind.
+func (f *RepoFilter) gone(dir string) bool {
+	if !f.missing[dir] {
+		_, err := os.Lstat(dir)
+		f.missing[dir] = absent(err)
+	}
+	return f.missing[dir]
 }
 
 // Untracked is sorted by Dir, and a real run stores it back. The folder on disk decides, once per
@@ -133,19 +171,14 @@ func (f *RepoFilter) Untracked() []UntrackedFolder {
 	if !f.reconciled {
 		f.reconciled = true
 		for dir, r := range f.folders {
-			status := r.Status
 			if _, err := os.Lstat(dir); err != nil {
-				if absent(err) {
-					status = FolderGone
+				if absent(err) && r.Status != FolderGone {
+					r.Status, r.Since = FolderGone, f.stamp()
 				}
 			} else if err := markerAt(dir); err == nil {
-				status = FolderMarked
+				f.mark(r)
 			} else if absent(err) {
 				delete(f.folders, dir)
-				continue
-			}
-			if status != r.Status {
-				r.Status, r.Since = status, f.stamp()
 			}
 		}
 	}
@@ -171,47 +204,41 @@ const UntrackedSourceID = "shipper-untracked"
 type untrackedRecords struct{}
 
 type untrackedRecord struct {
-	Record     string                      `json:"record"`
-	Version    int                         `json:"version"`
-	Folder     string                      `json:"folder"`
-	Repository map[string][]formats.Remote `json:"repository,omitempty"`
-	Status     string                      `json:"status"`
-	Since      string                      `json:"since"`
-	FirstSeen  string                      `json:"first_seen"`
-	Nonce      string                      `json:"nonce"`
+	Record          string `json:"record"`
+	Version         int    `json:"version"`
+	ID              string `json:"id"`
+	Reason          string `json:"reason,omitempty"`
+	ReasonTruncated bool   `json:"reason_truncated,omitempty"`
+	Status          string `json:"status"`
+	Since           string `json:"since"`
+	FirstSeen       string `json:"first_seen"`
 }
 
 func (untrackedRecords) Discover(req Request) (Discovery, error) {
 	d := Discovery{Health: AgentAbsent, Sniff: SniffOK, Reason: "no folder is marked as not tracked"}
 	for _, r := range req.Ignore.Untracked() {
-		d.Candidates = append(d.Candidates, untrackedCandidate(r, req.Username))
+		d.Candidates = append(d.Candidates, untrackedCandidate(r))
 		d.Health, d.Reason = Collected, ""
 	}
 	return d, nil
 }
 
-// Scrub is off for this source, so the placeholder is applied here, to the path only: remotes join the manifest's.
-func untrackedCandidate(r UntrackedFolder, username string) Candidate {
+// The record names the folder by its nonce alone, never by path or remote; the reason is a developer's text, so the source is scrubbed.
+func untrackedCandidate(r UntrackedFolder) Candidate {
 	since := r.Since.UTC().Truncate(time.Second)
 	rec := untrackedRecord{
-		Record: "untracked_folder", Version: 1,
-		Folder: formats.ApplyUserPlaceholder(r.Dir, username),
+		Record: "untracked_folder", Version: 1, ID: r.Nonce, Reason: r.Reason, ReasonTruncated: r.ReasonTruncated,
 		// The stored status values never travel; these are the wire names.
 		Status: map[string]string{FolderMarked: "marked", FolderGone: "folder_gone"}[r.Status],
 		Since:  since.Format(time.RFC3339), FirstSeen: r.FirstSeen.UTC().Truncate(time.Second).Format(time.RFC3339),
-		Nonce: r.Nonce,
-	}
-	if len(r.Remotes) > 0 {
-		rec.Repository = map[string][]formats.Remote{"remotes": r.Remotes}
 	}
 	var body bytes.Buffer
 	enc := json.NewEncoder(&body)
 	enc.SetEscapeHTML(false)
 	_ = enc.Encode(rec)
 	payload := Payload{Bytes: body.Bytes(), MTime: since}
-	name := sha256.Sum256([]byte(rec.Folder))
-	path := "untracked/" + hex.EncodeToString(name[:16]) + ".jsonl"
-	// Unchanged is told by size and mtime, so a changed remote goes out with the next status change.
+	path := "untracked/" + r.Nonce + ".jsonl"
+	// Unchanged is told by size and mtime, and since moves with every change the record can show.
 	return Candidate{Path: path, RelPath: path, Size: int64(len(payload.Bytes)), MTime: since,
 		Load: func(context.Context) (Payload, error) { return payload, nil }}
 }

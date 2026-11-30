@@ -2,8 +2,6 @@ package sources
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -14,8 +12,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/QuesmaOrg/quesma-shipper/internal/formats"
 )
 
 const (
@@ -144,9 +140,9 @@ func (w *claudeWorld) governed(what string, f *RepoFilter, want bool, dirs ...st
 }
 
 // records asks the metadata_only primitive the way a run does.
-func (w *claudeWorld) records(f *RepoFilter, username string) []Candidate {
+func (w *claudeWorld) records(f *RepoFilter) []Candidate {
 	w.t.Helper()
-	d, err := untrackedRecords{}.Discover(Request{Ignore: f, Username: username})
+	d, err := untrackedRecords{}.Discover(Request{Ignore: f})
 	if err != nil || (len(d.Candidates) > 0) != (d.Health == Collected && d.Reason == "" && d.Sniff == SniffOK) {
 		w.t.Fatalf("records: %s %q with %d candidates, %v", d.Health, d.Reason, len(d.Candidates), err)
 	}
@@ -203,9 +199,8 @@ func TestMarkedFolderDropsItsContextBeforeAnyTranscriptIsAsked(t *testing.T) {
 	w.save(f)
 	r := w.record(fin)
 	if r.Status != FolderMarked || !r.Since.Equal(w.now) || !r.FirstSeen.Equal(w.now) || len(r.Nonce) != 32 ||
-		!reflect.DeepEqual(r.Remotes, []formats.Remote{{Name: "origin", Host: "github.com", Path: "acme/fin"}}) ||
-		!reflect.DeepEqual(r.ProjectDirs, projectDirs(fin, "p-fin")) || strings.Contains(w.stateBytes(), "ghp_secret") {
-		t.Errorf("record after the first source, want marked now with the origin and no credentials: %s", w.stateBytes())
+		!reflect.DeepEqual(r.ProjectDirs, projectDirs(fin, "p-fin")) || strings.Contains(w.stateBytes(), "github") {
+		t.Errorf("record after the first source, want marked now and nothing of the remote: %s", w.stateBytes())
 	}
 	if got := relPaths(w.discover(f, w.transcripts())); !slices.Equal(got, []string{transcriptOf("p-keeper", sidB)}) {
 		t.Errorf("transcripts: got %v, want only the tracked folder's", got)
@@ -315,6 +310,21 @@ func TestTheFolderOnDiskDecides(t *testing.T) {
 	if len(w.stored) != 0 {
 		t.Errorf("the record of a folder that exists without its marker was kept: %s", w.stateBytes())
 	}
+}
+
+// The presence cache holds only "absent": a marked folder deleted while a filter lives is not
+// tracked from then on, even when a checkout inside it was asked about while it was there.
+func TestFolderDeletedWhileAFilterLivesStaysNotTracked(t *testing.T) {
+	w := newClaudeWorld(t)
+	notes := repoDir(t, w.home, "clients", true)
+	api := gitRepo(t, w.home, "clients/api")
+	w.run(notes)
+	f := w.filter()
+	w.governed("a checkout under a marked plain folder", f, false, api)
+	w.remove(notes)
+	w.governed("deleted, on the same filter", f, true, notes, api)
+	repoDir(t, w.home, "clients", false)
+	w.governed("back without a marker, on the next filter", w.filter(), false, notes)
 }
 
 // S5, Skeptic 4: a subfolder and a linked worktree follow the repository's marker while they
@@ -651,6 +661,7 @@ func TestInvalidRecordsAreRefusedWithoutNamingTheFolder(t *testing.T) {
 		"missing nonce":       `[{` + dir + gone + times + `}]`,
 		"long nonce":          `[{` + dir + gone + times + `,"nonce":"00112233445566778899aabbccddeeff00"}]`,
 		"nonce not hex":       `[{` + dir + gone + times + `,"nonce":"zz112233445566778899aabbccddeeff"}]`,
+		"long reason":         `[{` + dir + gone + times + `,` + nonce + `,"reason":"` + strings.Repeat("x", reasonBytes+1) + `"}]`,
 		"empty project dir":   `[{` + dir + gone + times + `,` + nonce + `,"project_dirs":["p-fin",""]}]`,
 		"project dir is path": `[{` + dir + gone + times + `,` + nonce + `,"project_dirs":["a/b"]}]`,
 		"repeated dir":        good[:len(good)-1] + "," + good[1:],
@@ -691,9 +702,9 @@ func TestRecordsAreDeterministicAndStoredOnlyByARun(t *testing.T) {
 	}
 	w.save(f)
 	first := w.stateBytes()
-	// A plain folder has no remotes, and the record says nothing of them.
-	if strings.Contains(first, "remotes") || strings.Contains(first, "null") {
-		t.Errorf("an empty list is written out:\n%s", first)
+	// An empty marker gives no reason, and the record says nothing of one.
+	if strings.Contains(first, "reason") || strings.Contains(first, "null") {
+		t.Errorf("an empty field is written out:\n%s", first)
 	}
 
 	// The next run meets them the other way round, in every spelling a path can be asked in.
@@ -711,94 +722,139 @@ func TestRecordsAreDeterministicAndStoredOnlyByARun(t *testing.T) {
 	}
 }
 
-// T1, T2, T6: one record per marker, in exactly the bytes of the wire example. A repository names
-// its remotes without credentials, a plain folder has no repository block, and nothing found
-// inside a folder (file names, sessions, project directories, worktrees) is in the record.
+// T1, T2, T6: one record per marker, in exactly the bytes of the wire example. The record names its
+// folder by the stored nonce alone: no path, no remote, and nothing found inside the folder (file
+// names, sessions, project directories, worktrees) is in the bytes or in the object's name.
 func TestUntrackedRecordIsExactlyTheWireLine(t *testing.T) {
 	w := newClaudeWorld(t)
-	const user = "jdoe"
-	fin := gitRepo(t, w.home, user+"/git/fin")
-	writeFile(t, filepath.Join(fin, ".git", "config"), "[remote \"origin\"]\n\turl = https://jane:ghp_secret@github.com/acme/fin.git\n"+
-		"[remote \"backup\"]\n\turl = backup.example:/home/"+user+"/mirror/fin.git\n[http]\n\textraHeader = Authorization: Basic c2VjcmV0\n")
-	writeFile(t, filepath.Join(fin, notrajectories), "")
+	fin := gitRepo(t, w.home, "jdoe/git/fin")
+	writeFile(t, filepath.Join(fin, ".git", "config"), "[remote \"origin\"]\n\turl = https://jane:ghp_secret@github.com/acme/fin.git\n")
+	writeFile(t, filepath.Join(fin, notrajectories), "  under NDA, see r&d \"legal\"\n")
 	writeFile(t, filepath.Join(fin, "ledger-2026.py"), "balance = 1\n")
-	notes := repoDir(t, w.home, user+"/clients", true)
+	notes := repoDir(t, w.home, "jdoe/clients", true)
 	w.session("p-fin", sidA, fin)
 	w.session("p-fin-wt", sidB, writeWorktree(t, fin, filepath.Join(w.home, "wt", "fin-hotfix"), "fin-hotfix"))
-	w.session("p-acme", sidC, repoDir(t, w.home, user+"/clients/acme-audit", false))
+	w.session("p-acme", sidC, repoDir(t, w.home, "jdoe/clients/acme-audit", false))
 
-	f := w.run()
-	recs := w.records(f, user)
-	if len(recs) != 2 || recs[0].RelPath == recs[1].RelPath {
-		t.Fatalf("got %d records, want one per marker under its own name", len(recs))
+	recs := w.records(w.run())
+	if len(recs) != 2 {
+		t.Fatalf("got %d records, want one per marker", len(recs))
 	}
-	const stamps = `"status":"marked","since":"2026-11-29T10:00:00Z","first_seen":"2026-11-29T10:00:00Z","nonce":"`
-	head := func(dir string) string {
-		return `{"record":"untracked_folder","version":1,"folder":` + strconv.Quote(strings.ReplaceAll(dir, user, "__USER__")) + `,`
-	}
-	for i, want := range []string{
-		head(notes) + stamps + w.record(notes).Nonce + `"}` + "\n",
-		head(fin) + `"repository":{"remotes":[{"name":"backup","host":"backup.example","path":"/home/` + user + `/mirror/fin"},{"name":"origin","host":"github.com","path":"acme/fin"}]},` + stamps + w.record(fin).Nonce + `"}` + "\n",
-	} {
-		c, body := recs[i], recordBytes(recs[i])
-		if body != want {
+	const stamps = `"status":"marked","since":"2026-11-29T10:00:00Z","first_seen":"2026-11-29T10:00:00Z"}` + "\n"
+	for i, dir := range []string{notes, fin} {
+		c, body, id := recs[i], recordBytes(recs[i]), w.record(dir).Nonce
+		if want := `{"record":"untracked_folder","version":1,"id":"` + id + `",` + []string{"", `"reason":"under NDA, see r&d \"legal\"",`}[i] + stamps; body != want {
 			t.Errorf("record:\n got %s\nwant %s", body, want)
 		}
-		for _, inside := range []string{"ghp_secret", "jane", "c2VjcmV0", "ledger", "acme-audit", "p-fin", "p-acme", sidA, "fin-hotfix", ".git"} {
+		for _, inside := range []string{filepath.Base(filepath.Dir(w.home)), "jdoe", "clients", "fin", "github", "acme", "ghp_secret", "jane", "ledger", "p-fin", sidA, "hotfix", ".git"} {
 			if strings.Contains(body, inside) || strings.Contains(c.RelPath, inside) {
 				t.Errorf("%q reached the record %s: %s", inside, c.RelPath, body)
 			}
 		}
-		name := sha256.Sum256([]byte(strings.ReplaceAll([]string{notes, fin}[i], user, "__USER__")))
-		if p, _ := c.Load(context.Background()); c.RelPath != "untracked/"+hex.EncodeToString(name[:16])+".jsonl" || c.Path != c.RelPath || c.Size != int64(len(body)) || c.Identity != "" || c.Series != "" ||
+		if p, _ := c.Load(context.Background()); len(id) != 32 || c.RelPath != "untracked/"+id+".jsonl" || c.Path != c.RelPath || c.Size != int64(len(body)) || c.Identity != "" || c.Series != "" ||
 			!p.MTime.Equal(w.now) || !c.MTime.Equal(w.now) {
-			t.Errorf("candidate %+v, want untracked/<hash of the reported folder>.jsonl of the record's size, dated since", c)
+			t.Errorf("candidate %+v, want untracked/<nonce>.jsonl of the record's size, dated since", c)
 		}
 	}
-	// The record joins to a transcript's manifest by remote, so both must say the same.
-	if m := f.Repository(w.transcripts(), candidateFor(w.root, transcriptOf("p-fin", sidA))); m == nil || !reflect.DeepEqual(m.Remotes, w.record(fin).Remotes) || len(m.Remotes) != 2 {
-		t.Errorf("manifest remotes %+v differ from the record's %+v", m, w.record(fin).Remotes)
-	}
 
-	// The placeholder is for filesystem paths: a remote is sent as the manifest sends it. Times go out in UTC seconds.
+	// Every field at once. Times go out in UTC seconds, and the text is not HTML-escaped.
 	c := untrackedCandidate(UntrackedFolder{Dir: "/Users/jdoe/git/r&d", Status: FolderGone, Nonce: strings.Repeat("ab", 16),
 		Since: time.Date(2026, 11, 29, 10, 0, 0, 5, time.FixedZone("CET", 3600)), FirstSeen: time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC),
-		Remotes: []formats.Remote{{Name: "origin", Host: "github.com", Path: "jdoe/dotfiles"}}, ProjectDirs: []string{"-Users-jdoe-git-dotfiles"}}, "jdoe")
-	want := `{"record":"untracked_folder","version":1,"folder":"/Users/__USER__/git/r&d","repository":{"remotes":[{"name":"origin","host":"github.com","path":"jdoe/dotfiles"}]},"status":"folder_gone","since":"2026-11-29T09:00:00Z","first_seen":"2026-11-28T09:00:00Z","nonce":"abababababababababababababababab"}` + "\n"
+		Reason: "r&d <legal>", ReasonTruncated: true, ProjectDirs: []string{"-Users-jdoe-git-dotfiles"}})
+	want := `{"record":"untracked_folder","version":1,"id":"abababababababababababababababab","reason":"r&d <legal>","reason_truncated":true,"status":"folder_gone","since":"2026-11-29T09:00:00Z","first_seen":"2026-11-28T09:00:00Z"}` + "\n"
 	if got := recordBytes(c); got != want {
 		t.Errorf("got %swant %s", got, want)
 	}
 }
 
-// T3: the record follows its folder under one name. A remote swapped while the status holds keeps
-// the stat a run tells a change by, so it goes out with the next status change: deleted, the folder
-// says folder_gone with the remotes it last had. Back and marked it keeps nonce and first_seen.
+// The reason is the marker's text: trimmed, at most 1024 bytes and flagged when cut, absent for an
+// empty file. The cut falls on white space, so no rune and no token is sent in half. A marker that
+// is a link, a directory or unreadable still marks its folder and gives no reason, and a link's
+// target is never read.
+func TestReasonIsTheMarkersBoundedText(t *testing.T) {
+	w := newClaudeWorld(t)
+	elsewhere := filepath.Join(w.home, "elsewhere.txt")
+	writeFile(t, elsewhere, "linked-secret\n")
+	text := func(body string) func(string) error {
+		return func(marker string) error { return os.WriteFile(marker, []byte(body), 0o600) }
+	}
+	type marker struct {
+		name, want string
+		cut        bool
+		mark       func(marker string) error
+	}
+	cases := []marker{
+		{"empty", "", false, text("")},
+		{"blank", "", false, text(" \n\t\n")},
+		{"trimmed", "client work\nsee legal", false, text("\n  client work\nsee legal \n")},
+		{"at the bound", strings.Repeat("x", reasonBytes), false, text(strings.Repeat("x", reasonBytes))},
+		{"one word over", "", true, text(strings.Repeat("x", reasonBytes+1))},
+		{"cut after a word", strings.Repeat("x", reasonBytes), true, text(strings.Repeat("x", reasonBytes) + " more")},
+		{"cut inside a token", "żółw: see", true, text("żółw: see " + strings.Repeat("ż", reasonBytes))},
+		{"not text", "ok", false, text("ok\xff\xfe")},
+		{"directory", "", false, func(marker string) error { return os.Mkdir(marker, 0o700) }},
+	}
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		cases = append(cases,
+			marker{"link", "", false, func(marker string) error { return os.Symlink(elsewhere, marker) }},
+			marker{"unreadable", "", false, func(marker string) error { return os.WriteFile(marker, []byte("private"), 0o000) }})
+	}
+	for _, c := range cases {
+		dir := repoDir(t, w.home, c.name, false)
+		if err := c.mark(MarkerPath(dir)); err != nil {
+			t.Fatal(err)
+		}
+		r, deleted, ok := w.filter().Record(dir)
+		if !ok || deleted || r.Reason != c.want || r.ReasonTruncated != c.cut || ValidateUntracked([]UntrackedFolder{r}) != nil {
+			t.Errorf("%s: marked=%v reason %q truncated=%v, want %q truncated=%v in a record that loads", c.name, ok, r.Reason, r.ReasonTruncated, c.want, c.cut)
+		}
+	}
+
+	// A marker that grows past the bound keeps the reason it had, and the record is still sent again.
+	grown := repoDir(t, w.home, "grown", false)
+	writeFile(t, MarkerPath(grown), strings.Repeat("x", reasonBytes))
+	w.run(grown)
+	w.now = w.now.Add(time.Hour)
+	writeFile(t, MarkerPath(grown), strings.Repeat("x", reasonBytes)+" more")
+	w.run(grown)
+	if r := w.record(grown); !r.ReasonTruncated || len(r.Reason) != reasonBytes || !r.Since.Equal(w.now) {
+		t.Errorf("grown past the bound: truncated=%v since %s, want it flagged as of this run", r.ReasonTruncated, r.Since)
+	}
+}
+
+// T3: the record follows its folder under one name. A reason edited while the mark holds moves
+// since, the stat a run tells a change by, even when the new text is as long as the old. Deleted,
+// the folder says folder_gone with the reason it last had. Back and marked it keeps nonce and first_seen.
 func TestRecordFollowsTheFolderUnderOneName(t *testing.T) {
 	w := newClaudeWorld(t)
-	fin := gitRepo(t, w.home, "git/fin")
-	config := filepath.Join(fin, ".git", "config")
-	writeFile(t, config, "[remote \"origin\"]\n\turl = git@github.com:acme/fin.git\n")
-	writeFile(t, filepath.Join(fin, notrajectories), "")
+	fin := repoDir(t, w.home, "git/fin", false)
+	writeFile(t, MarkerPath(fin), "client A\n")
 	start := w.now
-	first, nonce := w.records(w.run(fin), "u")[0], w.record(fin).Nonce
+	first, nonce := w.records(w.run(fin))[0], w.record(fin).Nonce
 
+	w.now = start.Add(time.Hour)
+	if idle := w.records(w.run(fin))[0]; !idle.MTime.Equal(start) || recordBytes(idle) != recordBytes(first) {
+		t.Fatalf("an unchanged reason moved the record: %s", recordBytes(idle))
+	}
 	w.now = start.Add(26 * time.Hour)
-	writeFile(t, config, "[remote \"origin\"]\n\turl = git@gitlab.com:acme/fib.git\n")
-	swapped := w.records(w.run(fin), "u")[0]
-	if !strings.Contains(recordBytes(swapped), `"host":"gitlab.com","path":"acme/fib"`) || swapped.Size != first.Size || !swapped.MTime.Equal(first.MTime) || swapped.RelPath != first.RelPath {
-		t.Fatalf("a swapped remote of the same length: %+v, want the new remote under the first name, size and mtime: %s", swapped, recordBytes(swapped))
+	writeFile(t, MarkerPath(fin), "client B\n")
+	edited := w.records(w.run(fin))[0]
+	if !strings.Contains(recordBytes(edited), `"reason":"client B","status":"marked","since":"2026-11-30T12:00:00Z","first_seen":"2026-11-29T10:00:00Z"`) ||
+		edited.Size != first.Size || !edited.MTime.Equal(w.now) || edited.RelPath != first.RelPath {
+		t.Fatalf("a reason edited to the same length: %+v, want the new text under the first name and size, dated this run: %s", edited, recordBytes(edited))
 	}
 	w.remove(fin)
-	gone := w.records(w.run(), "u")
-	want := `"repository":{"remotes":[{"name":"origin","host":"gitlab.com","path":"acme/fib"}]},"status":"folder_gone","since":"2026-11-30T12:00:00Z","first_seen":"2026-11-29T10:00:00Z","nonce":"` + nonce + `"`
+	w.now = w.now.Add(time.Hour)
+	gone := w.records(w.run())
+	want := `"id":"` + nonce + `","reason":"client B","status":"folder_gone","since":"2026-11-30T13:00:00Z","first_seen":"2026-11-29T10:00:00Z"`
 	if len(gone) != 1 || gone[0].RelPath != first.RelPath || !strings.Contains(recordBytes(gone[0]), want) || !gone[0].MTime.Equal(w.now) {
 		t.Fatalf("got %d records, want the deleted folder's under its name, dated this run, saying %s", len(gone), want)
 	}
 	repoDir(t, w.home, "git/fin", true)
 	w.now = w.now.Add(time.Hour)
 	w.run(fin)
-	if r := w.record(fin); r.Status != FolderMarked || !r.Since.Equal(w.now) || !r.FirstSeen.Equal(start) || r.Nonce != nonce || len(r.Remotes) != 0 {
-		t.Errorf("back with its marker and no repository: %+v, want marked since this run under the first nonce and first_seen, no remotes", r)
+	if r := w.record(fin); r.Status != FolderMarked || !r.Since.Equal(w.now) || !r.FirstSeen.Equal(start) || r.Nonce != nonce || r.Reason != "" {
+		t.Errorf("back with an empty marker: %+v, want marked since this run under the first nonce and first_seen, no reason", r)
 	}
 }
 
@@ -819,8 +875,8 @@ func TestCatalogDropsPlansAndRunsTheRecordSourceLast(t *testing.T) {
 	}
 	all := catalog.Sources()
 	last := all[len(all)-1]
-	if _, err := NewRegistry().For(last.Gather); err != nil || last.ID != UntrackedSourceID || last.Gather != "metadata_only" || last.Scrub == nil || *last.Scrub || len(last.Roots) != 0 || last.Emit == "" {
-		t.Errorf("the last source by id is %+v (%v), want the unscrubbed, rootless %s", last, err, UntrackedSourceID)
+	if _, err := NewRegistry().For(last.Gather); err != nil || last.ID != UntrackedSourceID || last.Gather != "metadata_only" || last.Scrub != nil || last.Sniff == nil || last.Sniff.Kind != "jsonl" || len(last.Roots) != 0 || last.Emit == "" {
+		t.Errorf("the last source by id is %+v (%v), want the scrubbed, rootless %s read as JSON lines", last, err, UntrackedSourceID)
 	}
 }
 

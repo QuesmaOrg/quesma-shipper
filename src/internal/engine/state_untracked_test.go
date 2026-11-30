@@ -20,7 +20,7 @@ func twoRemembered(base string) []sources.UntrackedFolder {
 	fin := sources.UntrackedFolder{Dir: filepath.Join(base, "git", "fin"), Status: sources.FolderMarked, Since: at, FirstSeen: at.Add(-24 * time.Hour), Nonce: strings.Repeat("ab", 16)}
 	gone := fin
 	gone.Dir, gone.Status = filepath.Join(base, "git", "gone"), sources.FolderGone
-	fin.Remotes, fin.ProjectDirs = []formats.Remote{{Name: "origin", Host: "github.com", Path: "acme/fin"}}, []string{"-Users-u-git-fin"}
+	fin.Reason, fin.ReasonTruncated, fin.ProjectDirs = "client work", true, []string{"-Users-u-git-fin"}
 	return []sources.UntrackedFolder{fin, gone}
 }
 
@@ -95,7 +95,7 @@ func TestFrozenRememberedFolderLoads(t *testing.T) {
 	gone := filepath.Join(dir, "git", "gone")
 	doc := `{"state_schema": 1, "entries": [], "untracked_folders": [{"dir": ` + jsonString(gone) + `, "status": "gone",
 		"since": "2026-11-20T08:00:00Z", "first_seen": "2026-11-01T09:30:00Z", "nonce": "00112233445566778899aabbccddeeff",
-		"remotes": [{"name": "origin", "host": "github.com", "path": "acme/gone"}], "project_dirs": ["-Users-u-git-gone"]}]}`
+		"reason": "client work", "reason_truncated": true, "project_dirs": ["-Users-u-git-gone"]}]}`
 	writeFile(t, filepath.Join(dir, engine.FileName), []byte(doc))
 	if err := formats.ValidateRaw(formats.FingerprintState, []byte(doc)); err != nil {
 		t.Fatalf("the frozen document does not satisfy the schema: %v", err)
@@ -103,8 +103,8 @@ func TestFrozenRememberedFolderLoads(t *testing.T) {
 	want := []sources.UntrackedFolder{{
 		Dir: gone, Status: sources.FolderGone,
 		Since: time.Date(2026, 11, 20, 8, 0, 0, 0, time.UTC), FirstSeen: time.Date(2026, 11, 1, 9, 30, 0, 0, time.UTC),
-		Nonce:   "00112233445566778899aabbccddeeff",
-		Remotes: []formats.Remote{{Name: "origin", Host: "github.com", Path: "acme/gone"}}, ProjectDirs: []string{"-Users-u-git-gone"},
+		Nonce:  "00112233445566778899aabbccddeeff",
+		Reason: "client work", ReasonTruncated: true, ProjectDirs: []string{"-Users-u-git-gone"},
 	}}
 	if got, err := engine.Peek(dir); err != nil || !reflect.DeepEqual(got.Untracked, want) {
 		t.Fatalf("loaded %+v, %v\nwant   %+v", got.Untracked, err, want)
