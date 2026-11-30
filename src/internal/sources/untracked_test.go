@@ -661,7 +661,7 @@ func TestInvalidRecordsAreRefusedWithoutNamingTheFolder(t *testing.T) {
 		"missing nonce":       `[{` + dir + gone + times + `}]`,
 		"long nonce":          `[{` + dir + gone + times + `,"nonce":"00112233445566778899aabbccddeeff00"}]`,
 		"nonce not hex":       `[{` + dir + gone + times + `,"nonce":"zz112233445566778899aabbccddeeff"}]`,
-		"long reason":         `[{` + dir + gone + times + `,` + nonce + `,"reason":"` + strings.Repeat("x", reasonBytes+1) + `"}]`,
+		"reason sum not hex":  `[{` + dir + gone + times + `,` + nonce + `,"reason_sum":"client work"}]`,
 		"empty project dir":   `[{` + dir + gone + times + `,` + nonce + `,"project_dirs":["p-fin",""]}]`,
 		"project dir is path": `[{` + dir + gone + times + `,` + nonce + `,"project_dirs":["a/b"]}]`,
 		"repeated dir":        good[:len(good)-1] + "," + good[1:],
@@ -758,10 +758,10 @@ func TestUntrackedRecordIsExactlyTheWireLine(t *testing.T) {
 	}
 
 	// Every field at once. Times go out in UTC seconds, and the text is not HTML-escaped.
-	c := untrackedCandidate(UntrackedFolder{Dir: "/Users/jdoe/git/r&d", Status: FolderGone, Nonce: strings.Repeat("ab", 16),
+	c := untrackedCandidate(UntrackedFolder{Dir: "/Users/jdoe/git/r&d", Status: FolderMarked, Nonce: strings.Repeat("ab", 16),
 		Since: time.Date(2026, 11, 29, 10, 0, 0, 5, time.FixedZone("CET", 3600)), FirstSeen: time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC),
 		Reason: "r&d <legal>", ReasonTruncated: true, ProjectDirs: []string{"-Users-jdoe-git-dotfiles"}})
-	want := `{"record":"untracked_folder","version":1,"id":"abababababababababababababababab","reason":"r&d <legal>","reason_truncated":true,"status":"folder_gone","since":"2026-11-29T09:00:00Z","first_seen":"2026-11-28T09:00:00Z"}` + "\n"
+	want := `{"record":"untracked_folder","version":1,"id":"abababababababababababababababab","reason":"r&d <legal>","reason_truncated":true,"status":"marked","since":"2026-11-29T09:00:00Z","first_seen":"2026-11-28T09:00:00Z"}` + "\n"
 	if got := recordBytes(c); got != want {
 		t.Errorf("got %swant %s", got, want)
 	}
@@ -824,7 +824,7 @@ func TestReasonIsTheMarkersBoundedText(t *testing.T) {
 
 // T3: the record follows its folder under one name. A reason edited while the mark holds moves
 // since, the stat a run tells a change by, even when the new text is as long as the old. Deleted,
-// the folder says folder_gone with the reason it last had. Back and marked it keeps nonce and first_seen.
+// the folder says folder_gone with no reason, since the text lived only in the marker. Back and marked it keeps nonce and first_seen.
 func TestRecordFollowsTheFolderUnderOneName(t *testing.T) {
 	w := newClaudeWorld(t)
 	fin := repoDir(t, w.home, "git/fin", false)
@@ -846,14 +846,14 @@ func TestRecordFollowsTheFolderUnderOneName(t *testing.T) {
 	w.remove(fin)
 	w.now = w.now.Add(time.Hour)
 	gone := w.records(w.run())
-	want := `"id":"` + nonce + `","reason":"client B","status":"folder_gone","since":"2026-11-30T13:00:00Z","first_seen":"2026-11-29T10:00:00Z"`
+	want := `"id":"` + nonce + `","status":"folder_gone","since":"2026-11-30T13:00:00Z","first_seen":"2026-11-29T10:00:00Z"`
 	if len(gone) != 1 || gone[0].RelPath != first.RelPath || !strings.Contains(recordBytes(gone[0]), want) || !gone[0].MTime.Equal(w.now) {
 		t.Fatalf("got %d records, want the deleted folder's under its name, dated this run, saying %s", len(gone), want)
 	}
 	repoDir(t, w.home, "git/fin", true)
 	w.now = w.now.Add(time.Hour)
 	w.run(fin)
-	if r := w.record(fin); r.Status != FolderMarked || !r.Since.Equal(w.now) || !r.FirstSeen.Equal(start) || r.Nonce != nonce || r.Reason != "" {
+	if r := w.record(fin); r.Status != FolderMarked || !r.Since.Equal(w.now) || !r.FirstSeen.Equal(start) || r.Nonce != nonce || r.Reason != "" || r.ReasonSum != "" {
 		t.Errorf("back with an empty marker: %+v, want marked since this run under the first nonce and first_seen, no reason", r)
 	}
 }

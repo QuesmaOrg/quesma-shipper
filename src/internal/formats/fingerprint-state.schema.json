@@ -144,14 +144,10 @@
           "type": "string",
           "pattern": "^[0-9a-fA-F]{32}$"
         },
-        "reason": {
-          "description": "The marker file's text as last read: trimmed, at most its first 1024 bytes. Absent for an empty or unreadable marker. Kept so a folder deleted while marked still reports it.",
+        "reason_sum": {
+          "description": "A digest of the marker file's text as last read, keyed by the nonce, so a later run can tell the text changed. The text itself is never stored. Absent for an empty or unreadable marker and for a folder that is gone.",
           "type": "string",
-          "maxLength": 1024
-        },
-        "reason_truncated": {
-          "description": "True when the marker file held more than the 1024 bytes read.",
-          "type": "boolean"
+          "pattern": "^[0-9a-f]{32}$"
         },
         "project_dirs": {
           "description": "Claude Code project directory names seen attributing to this folder, kept literally, and the name of dir itself. A project directory with no transcript left is matched against these.",

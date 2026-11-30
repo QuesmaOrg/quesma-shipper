@@ -119,7 +119,7 @@ OpenCode and Hermes export selected session records as scrubbed JSONL, including
 committed WAL changes. Database files and credentials are not uploaded. Each
 snapshot is capped at 64 MiB by default; unchanged snapshots are not uploaded again.
 
-A repository marked as not tracked (a `.notrajectories` file in it, empty or holding a reason) is matched through the folder the session ran in. For Copilot Chat this is the folder VS Code opened; in a multi-root workspace a mark on any of its folders applies. Chats from a remote VS Code window (SSH, WSL, dev container) name a folder on another machine, so they ship without a repository and a mark there does not apply.
+A repository marked as not tracked (a `.notrajectories` file in it) is matched through the folder the session ran in. The file may be empty. You may write a short message in it saying why the folder is not tracked, for example `client NDA, ask legal`: the message is reported to your organisation together with the fact that a folder is marked, so whoever looks at the collected data can tell a deliberate gap from a broken install without asking around. Write nothing there you would not tell them; the folder's path and name are not reported. For Copilot Chat this is the folder VS Code opened; in a multi-root workspace a mark on any of its folders applies. Chats from a remote VS Code window (SSH, WSL, dev container) name a folder on another machine, so they ship without a repository and a mark there does not apply.
 
 For Claude Code the mark also stops the folder's memory, todos and file-history. Memory is matched
 through its project directory: a transcript still in it, else a directory name recorded for a
@@ -182,9 +182,10 @@ These records are produced by the shipper itself:
   was first seen. Not the folder's path or name, not its git remotes, nothing else from inside it;
   the object is named by the id. The reason is at most the file's first 1024 bytes, trimmed; a
   longer file is cut at white space and the record says `reason_truncated`. It is scrubbed like
-  everything sent (secrets, the username placeholder), and kept as written in `fingerprints.json`
-  so a folder deleted while marked still reports it. A marker that is a link, not a regular file
-  or unreadable gives no reason. A record is sent again when its status or its reason changes. It
+  everything sent (secrets, the username placeholder). The text is read from the file on each run
+  and never stored in the local state: `fingerprints.json` keeps only a digest of it, to tell that
+  it changed, so a `folder_gone` record carries no reason. A marker that is a link, not a regular
+  file or unreadable gives no reason. A record is sent again when its status or its reason changes. It
   counts against `max_files_per_run` like any file and ships encrypted. This reverses earlier
   builds, which reported nothing about a marked folder: the first run of this build that sees an
   existing marker uploads that one folder is marked, and whatever text that file already holds,

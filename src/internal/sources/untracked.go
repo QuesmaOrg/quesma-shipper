@@ -9,6 +9,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,11 +18,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
 	"time"
-	"unicode/utf8"
 
 	"github.com/QuesmaOrg/quesma-shipper/internal/platform"
 )
@@ -40,9 +41,10 @@ type UntrackedFolder struct {
 	FirstSeen time.Time `json:"first_seen"`
 	// Nonce is random per record and the only name the uploaded record has for the folder.
 	Nonce string `json:"nonce"`
-	// Reason is the marker file's text as last read, kept so a deleted folder still reports it.
-	Reason          string `json:"reason,omitempty"`
-	ReasonTruncated bool   `json:"reason_truncated,omitempty"`
+	// Reason is the marker file's text as read by this run and is never stored; ReasonSum tells a later run it changed.
+	Reason          string `json:"-"`
+	ReasonTruncated bool   `json:"-"`
+	ReasonSum       string `json:"reason_sum,omitempty"`
 	// ProjectDirs are the Claude Code project directory names seen attributing here, and Dir's own.
 	ProjectDirs []string `json:"project_dirs,omitempty"`
 }
@@ -62,8 +64,8 @@ func ValidateUntracked(records []UntrackedFolder) error {
 			problem = "since or first_seen is missing"
 		case err != nil || len(nonce) != 16:
 			problem = "nonce is not 32 hexadecimal characters"
-		case len(r.Reason) > reasonBytes || !utf8.ValidString(r.Reason):
-			problem = "reason is over 1024 bytes or not UTF-8"
+		case r.ReasonSum != "" && !reasonSum.MatchString(r.ReasonSum):
+			problem = "reason_sum is not 32 hexadecimal characters"
 		case slices.ContainsFunc(r.ProjectDirs, func(p string) bool { return p == "" || strings.ContainsAny(p, `/\`) }):
 			problem = "project_dirs holds a name that is empty or a path"
 		case seen[r.Dir]:
@@ -102,10 +104,19 @@ func (f *RepoFilter) observe(dir string) *UntrackedFolder {
 // mark records a marker on disk; since moves when the status or the reason changed, which re-sends the record.
 func (f *RepoFilter) mark(r *UntrackedFolder) {
 	reason, cut := readReason(r.Dir)
-	if r.Status != FolderMarked || reason != r.Reason || cut != r.ReasonTruncated {
-		r.Status, r.Reason, r.ReasonTruncated, r.Since = FolderMarked, reason, cut, f.stamp()
+	sum := ""
+	if reason != "" || cut {
+		// Keyed by the nonce, so equal reasons in two folders do not store equal sums.
+		h := sha256.Sum256(fmt.Appendf(nil, "%s\x00%t\x00%s", r.Nonce, cut, reason))
+		sum = hex.EncodeToString(h[:16])
 	}
+	if r.Status != FolderMarked || sum != r.ReasonSum {
+		r.Status, r.ReasonSum, r.Since = FolderMarked, sum, f.stamp()
+	}
+	r.Reason, r.ReasonTruncated = reason, cut
 }
+
+var reasonSum = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 const reasonBytes = 1024
 
@@ -173,7 +184,8 @@ func (f *RepoFilter) Untracked() []UntrackedFolder {
 		for dir, r := range f.folders {
 			if _, err := os.Lstat(dir); err != nil {
 				if absent(err) && r.Status != FolderGone {
-					r.Status, r.Since = FolderGone, f.stamp()
+					// The reason goes with the folder: it lived only in the marker.
+					*r = UntrackedFolder{Dir: dir, Status: FolderGone, Since: f.stamp(), FirstSeen: r.FirstSeen, Nonce: r.Nonce, ProjectDirs: r.ProjectDirs}
 				}
 			} else if err := markerAt(dir); err == nil {
 				f.mark(r)

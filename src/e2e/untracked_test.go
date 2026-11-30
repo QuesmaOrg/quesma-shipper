@@ -114,7 +114,7 @@ func TestAMarkedFolderIsReportedAndStaysOutOfTheArchive(t *testing.T) {
 
 	runOneShot(t)
 	assertNothingFromTheMarkedFolder(t, w)
-	if state := fingerprints(t, w); !strings.Contains(state, `"status": "marked"`) || !strings.Contains(state, `"p-fin"`) {
+	if state := fingerprints(t, w); !strings.Contains(state, `"status": "marked"`) || !strings.Contains(state, `"p-fin"`) || !strings.Contains(state, `"reason_sum"`) || strings.Contains(state, "client work") {
 		t.Fatalf("the mark was not recorded:\n%s", state)
 	}
 	o, line := theRecord(t, w)
@@ -160,8 +160,8 @@ func TestAMarkedFolderIsReportedAndStaysOutOfTheArchive(t *testing.T) {
 	runOneShot(t)
 	assertNothingFromTheMarkedFolder(t, w)
 	after, gone := theRecord(t, w)
-	if after.Key != o.Key || gone.Status != "folder_gone" || gone.ID != line.ID || gone.FirstSeen != line.FirstSeen || gone.Reason != line.Reason || w.store.versions(o.Key) != 2 || !strings.Contains(fingerprints(t, w), `"status": "gone"`) {
-		t.Errorf("after the folder was deleted: %s on %s with %d versions, want folder_gone once on the first key, with the reason it had", after.Payload, after.Key, w.store.versions(o.Key))
+	if after.Key != o.Key || gone.Status != "folder_gone" || gone.ID != line.ID || gone.FirstSeen != line.FirstSeen || gone.Reason != "" || w.store.versions(o.Key) != 2 || !strings.Contains(fingerprints(t, w), `"status": "gone"`) {
+		t.Errorf("after the folder was deleted: %s on %s with %d versions, want folder_gone once on the first key, with no reason", after.Payload, after.Key, w.store.versions(o.Key))
 	}
 	if got := summary(t, runOneShot(t)); got["shipped"] != 0 || w.store.versions(o.Key) != 2 {
 		t.Errorf("a run after that: %v with %d versions", got, w.store.versions(o.Key))
