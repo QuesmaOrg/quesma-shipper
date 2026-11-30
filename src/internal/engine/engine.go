@@ -130,7 +130,8 @@ type Plan struct {
 	Deny *sources.List
 
 	// Ignore drops candidates of an ignored repository and names the rest's. Nil is the ordinary
-	// state and means nothing is ignored and no repository is recorded.
+	// state and means nothing is ignored and no repository is recorded. A run stores back the
+	// folders it remembers, so build it from the store's own.
 	Ignore *sources.RepoFilter
 
 	ConfigVersion int
@@ -245,11 +246,6 @@ func Run(ctx context.Context, st *Store, o Options) (rep Report, err error) {
 		budget = math.MaxInt
 	}
 
-	// Without the remembered folders a deleted, marked folder's leftovers would ship; preview stops too.
-	if err := o.Plan.Ignore.Err(); err != nil {
-		return rep, err
-	}
-
 	for _, src := range o.Plan.Sources {
 		o.sealPolicy = policies[src.ID]
 		if ctx.Err() != nil {
@@ -303,8 +299,8 @@ func Run(ctx context.Context, st *Store, o Options) (rep Report, err error) {
 			disc.Candidates[i].Repository = o.Plan.Ignore.Repository(src, c)
 		}
 		// Before this source commits anything: a mark must be remembered by the run that honoured it.
-		if !o.DryRun {
-			if err := o.Plan.Ignore.Save(); err != nil {
+		if !o.DryRun && o.Plan.Ignore != nil {
+			if err := st.SetUntracked(o.Plan.Ignore.Untracked()); err != nil {
 				return rep, err
 			}
 		}
@@ -371,14 +367,13 @@ func Run(ctx context.Context, st *Store, o Options) (rep Report, err error) {
 
 		enrichers := o.enrichersFor(src)
 
-		passBudget := &budget
+		pass := sourcePass{o: o, store: store, src: src, disc: disc, rep: &rep, out: &out,
+			budget: &budget, staging: len(enrichers) > 0}
 		if src.ID == sources.UntrackedSourceID {
 			// Outside max_files_per_run: this source runs last, so a backlog would hold back the one record that says why files are missing.
 			own := math.MaxInt
-			passBudget = &own
+			pass.budget = &own
 		}
-		pass := sourcePass{o: o, store: store, src: src, disc: disc, rep: &rep, out: &out,
-			budget: passBudget, staging: len(enrichers) > 0}
 		if err := pass.runEnriched(ctx, enrichers); err != nil {
 			if stopsRun(err) {
 				rep.Sources = append(rep.Sources, out)

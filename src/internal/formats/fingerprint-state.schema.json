@@ -25,6 +25,11 @@
       "type": "object",
       "additionalProperties": { "$ref": "#/$defs/sha256" }
     },
+    "untracked_folders": {
+      "description": "Folders seen carrying a .notrajectories marker, kept so one deleted while marked stays not tracked while it is absent. Sorted by dir. Omitted when empty, so an install with no marked folder writes the document it always wrote. Covered by the checksum, and one invalid record fails the whole load: a document that is discarded forgets these folders, and what the sessions of a deleted one left behind is then collected. Not additive for a rollback: a binary that predates this field fails the checksum on a document carrying it and discards the whole store once, which also forgets the folders deleted while marked.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/untracked_folder" }
+    },
     "checksum": {
       "description": "Hash over every other field, computed with this one cleared. The schema proves the document's shape; this proves its values. A source_hash corrupted in place still parses and reads as a completed ship, which is silent permanent loss -- the store's \"a lost document only costs a re-ship\" argument covers forgetting a ship, never falsely remembering one. Absent on documents written before this field existed; they earn one on the next rewrite.",
       "$ref": "#/$defs/sha256"
@@ -106,6 +111,57 @@
           "description": "Earliest next attempt for a parked or failing entry. Exponential with jitter, capped at one hour, no max-retry.",
           "type": "string",
           "format": "date-time"
+        }
+      }
+    },
+
+    "untracked_folder": {
+      "type": "object",
+      "required": ["dir", "status", "since", "first_seen", "nonce"],
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "description": "Absolute, cleaned path of the folder that held the marker. Local state only.",
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "description": "At last sight: marked (a marker was on disk), gone (the folder was absent after being marked). A folder seen without its marker has its record removed.",
+          "enum": ["marked", "gone"]
+        },
+        "since": {
+          "description": "When the status last changed, UTC.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "first_seen": {
+          "description": "When the marker was first observed, UTC.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "nonce": {
+          "description": "128 random bits, generated once, so the hashes of the uploaded record cannot be guessed from the path.",
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{32}$"
+        },
+        "remotes": {
+          "description": "The repository's git remotes as read while the folder was there, user and token dropped.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "host", "path"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string" },
+              "host": { "type": "string" },
+              "path": { "type": "string" }
+            }
+          }
+        },
+        "project_dirs": {
+          "description": "Claude Code project directory names seen attributing to this folder, kept literally, and the name of dir itself. A project directory with no transcript left is matched against these.",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
         }
       }
     },

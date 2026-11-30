@@ -1,48 +1,43 @@
 package app
 
 import (
-	"bytes"
 	"encoding/json"
 	"net/http"
-	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/QuesmaOrg/quesma-shipper/internal/config"
 	"github.com/QuesmaOrg/quesma-shipper/internal/controlplane"
+	"github.com/QuesmaOrg/quesma-shipper/internal/engine"
+	"github.com/QuesmaOrg/quesma-shipper/internal/identity"
 	"github.com/QuesmaOrg/quesma-shipper/internal/sources"
 )
 
 // The doctor line counts the folders that are not tracked now, says how many of them are only
 // remembered, and says what is reported about them. It is advisory: never a warning.
 func TestUntrackedRowCountsAndSaysWhatIsReported(t *testing.T) {
-	marked := sources.UntrackedFolder{Status: sources.FolderMarked}
-	gone := sources.UntrackedFolder{Status: sources.FolderGone}
-	lifted := sources.UntrackedFolder{Status: sources.FolderUnmarked}
+	marked, gone := sources.UntrackedFolder{Status: sources.FolderMarked}, sources.UntrackedFolder{Status: sources.FolderGone}
 	const reported = "; the path and git remotes of each are reported to your organisation, nothing from inside"
 	for _, c := range []struct {
-		name     string
 		folders  []sources.UntrackedFolder
 		reported bool
 		want     string
 	}{
-		{"one marked", []sources.UntrackedFolder{marked}, true, "1 folder" + reported},
-		{"one deleted among three", []sources.UntrackedFolder{marked, gone, marked, lifted}, true, "3 folders (1 deleted, remembered)" + reported},
-		{"only deleted", []sources.UntrackedFolder{gone, gone}, true, "2 folders (2 deleted, remembered)" + reported},
-		{"record disabled", []sources.UntrackedFolder{marked, gone}, false,
-			"2 folders (1 deleted, remembered); not reported, shipper-untracked is disabled by configuration"},
+		{[]sources.UntrackedFolder{marked}, true, "1 folder" + reported},
+		{[]sources.UntrackedFolder{marked, gone, marked}, true, "3 folders (1 deleted, remembered)" + reported},
+		{[]sources.UntrackedFolder{gone, gone}, true, "2 folders (2 deleted, remembered)" + reported},
+		{[]sources.UntrackedFolder{marked, gone}, false, "2 folders (1 deleted, remembered); not reported, shipper-untracked is disabled by configuration"},
 	} {
 		rows := untrackedRows(c.folders, c.reported)
 		if len(rows) != 1 || rows[0].Label != "not tracked" || rows[0].Detail != c.want || rows[0].Sev != SevDim || rows[0].Fix != "" {
-			t.Errorf("%s: %+v, want one dim row saying %q", c.name, rows, c.want)
+			t.Errorf("%+v, want one dim row saying %q", rows, c.want)
 		}
 	}
-	for name, folders := range map[string][]sources.UntrackedFolder{"nothing remembered": nil, "only folders tracked again": {lifted, lifted}} {
-		if rows := untrackedRows(folders, true); len(rows) != 0 {
-			t.Errorf("%s: %+v, want no row", name, rows)
-		}
+	if rows := untrackedRows(nil, true); len(rows) != 0 {
+		t.Errorf("nothing remembered: %+v, want no row", rows)
 	}
 }
 
@@ -67,65 +62,18 @@ func TestHeldFilesAreStatedAndAreNotDrift(t *testing.T) {
 			t.Errorf("held files read as drift: %+v", row)
 		}
 	}
-
-	tech := discoveryRows(src, collected)
-	if len(tech) != 2 || tech[1].Label != "  held" || tech[1].Detail != want || tech[1].Sev != SevDim {
+	if tech := discoveryRows(src, collected); len(tech) != 2 || tech[1].Label != "  held" || tech[1].Detail != want || tech[1].Sev != SevDim {
 		t.Errorf("technical rows %+v, want a dim held line", tech)
 	}
-	if tech := discoveryRows(src, emptied); len(tech) != 1 || tech[0].Sev != SevDim || tech[0].Fix != "" {
+	if tech := discoveryRows(src, emptied); len(tech) != 1 || tech[0].Sev != SevDim || tech[0].Fix != "" || !strings.HasPrefix(heldDetail(1), "1 file held back") {
 		t.Errorf("technical row for a source emptied by held files: %+v, want it dim and with no fix", tech)
 	}
-	if got := heldDetail(1); !strings.HasPrefix(got, "1 file held back") {
-		t.Errorf("singular: %q", got)
-	}
 }
 
-// seedUntracked leaves three records in the state directory: a marked folder, one deleted while
-// marked, and one whose marker was removed.
-func seedUntracked(t *testing.T, stateDir string) (marked, gone, lifted string) {
-	t.Helper()
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	catalog, err := sources.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	marked, gone, lifted = filepath.Join(home, "git", "fin"), filepath.Join(home, "git", "gone"), filepath.Join(home, "git", "lifted")
-	first := catalog.RepoFilter(stateDir)
-	for _, dir := range []string{marked, gone, lifted} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := first.Untrack(dir); err != nil {
-			t.Fatal(err)
-		}
-		first.Marker(dir)
-	}
-	if err := first.Save(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.RemoveAll(gone); err != nil {
-		t.Fatal(err)
-	}
-	if err := first.Track(lifted); err != nil {
-		t.Fatal(err)
-	}
-	if err := catalog.RepoFilter(stateDir).Save(); err != nil {
-		t.Fatal(err)
-	}
-	return marked, gone, lifted
-}
-
-// reenrollmentServer refuses everything but enrollment, which it accepts once accept is set.
-func reenrollmentServer(t *testing.T, accept *bool) (config.Paths, *controlplane.Enrollment) {
-	t.Helper()
+// A9: the marked and the deleted folders stay through joining another organisation. The document
+// still belongs to the old install, and the new one discards its entries, not its opt-outs.
+func TestReenrollmentKeepsRememberedFolders(t *testing.T) {
 	paths := enrolledConfigServer(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/enroll" || !*accept {
-			http.Error(w, "response lost", 503)
-			return
-		}
 		_ = json.NewEncoder(w).Encode(controlplane.EnrollResponse{Organization: "new-org"})
 	})
 	_, old := enrolledIdentity(t, paths.StateDir)
@@ -133,79 +81,34 @@ func reenrollmentServer(t *testing.T, accept *bool) (config.Paths, *controlplane
 	if err := revoked.Save(paths.StateDir); err != nil {
 		t.Fatal(err)
 	}
-	return paths, old
-}
-
-// A9: joining another organisation does not carry the name of a folder that is tracked again.
-// The marked and the deleted folders stay, a failed attempt changes nothing, and the archive of
-// the revoked install keeps the file as it was.
-func TestReenrollmentForgetsFoldersThatAreTrackedAgain(t *testing.T) {
-	accept := false
-	paths, old := reenrollmentServer(t, &accept)
-	marked, gone, lifted := seedUntracked(t, paths.StateDir)
-	live := filepath.Join(paths.StateDir, "untracked.json")
-	before, err := os.ReadFile(live)
-	if err != nil || !strings.Contains(string(before), lifted) || !strings.Contains(string(before), `"unmarked"`) {
-		t.Fatalf("fixture: %v\n%s", err, before)
+	at := time.Date(2026, 11, 20, 8, 0, 0, 0, time.UTC)
+	base := t.TempDir()
+	want := []sources.UntrackedFolder{
+		{Dir: filepath.Join(base, "fin"), Status: sources.FolderMarked, Since: at, FirstSeen: at, Nonce: strings.Repeat("ab", 16)},
+		{Dir: filepath.Join(base, "gone"), Status: sources.FolderGone, Since: at, FirstSeen: at, Nonce: strings.Repeat("cd", 16)},
 	}
-
-	if _, err := testLogin(old.Endpoint, "new-token", false); err == nil {
-		t.Fatal("expected the enrollment to fail")
+	store, err := engine.Open(paths.StateDir, old.InstallID)
+	if err == nil {
+		err = store.SetUntracked(want)
+		store.Close()
 	}
-	if now, _ := os.ReadFile(live); !bytes.Equal(now, before) {
-		t.Errorf("a failed login changed %s", live)
-	}
-
-	accept = true
-	if res, err := testLogin(old.Endpoint, "new-token", false); err != nil || res.Organization != "new-org" {
-		t.Fatalf("reenroll: %+v, %v", res, err)
-	}
-	after, err := os.ReadFile(live)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(after), lifted) || strings.Contains(string(after), `"unmarked"`) {
-		t.Errorf("the folder that is tracked again is still on record:\n%s", after)
-	}
-	if !strings.Contains(string(after), marked) || !strings.Contains(string(after), gone) || !strings.Contains(string(after), `"gone"`) {
-		t.Errorf("the marked and the deleted folders must stay:\n%s", after)
-	}
-	archived, err := os.ReadFile(filepath.Join(paths.StateDir, "revoked-installs", old.InstallID, "untracked.json"))
-	if err != nil || !bytes.Equal(archived, before) {
-		t.Errorf("the archive does not hold the file as it was: %v", err)
-	}
-}
 
-// An untracked.json that cannot be used stops the re-enrollment with the error naming it, and
-// the login goes through once the file is repaired or removed.
-func TestReenrollmentStopsOnAnUnusableUntrackedFile(t *testing.T) {
-	accept := true
-	paths, old := reenrollmentServer(t, &accept)
-	live := filepath.Join(paths.StateDir, "untracked.json")
-	const garbage = `{"untracked_schema": 7}`
-	if err := os.WriteFile(live, []byte(garbage), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	record, _ := os.ReadFile(filepath.Join(paths.StateDir, controlplane.EnrollmentFile))
-
-	_, err := testLogin(old.Endpoint, "new-token", false)
-	if err == nil || !strings.Contains(err.Error(), live) {
-		t.Fatalf("err = %v, want the load error naming %s", err, live)
-	}
-	if raw, _ := os.ReadFile(live); string(raw) != garbage {
-		t.Errorf("the unusable file was rewritten: %s", raw)
-	}
-	if now, _ := os.ReadFile(filepath.Join(paths.StateDir, controlplane.EnrollmentFile)); !bytes.Equal(now, record) {
-		t.Error("the new enrollment was committed past the error")
-	}
-
-	if err := os.Remove(live); err != nil {
-		t.Fatal(err)
-	}
 	if res, err := testLogin(old.Endpoint, "new-token", false); err != nil || res.Organization != "new-org" {
-		t.Fatalf("after the file was removed: %+v, %v", res, err)
+		t.Fatalf("reenroll: %+v, %v", res, err)
 	}
-	if _, err := os.Lstat(live); !os.IsNotExist(err) {
-		t.Errorf("re-enrollment created %s: %v", live, err)
+	unit, err := identity.Load(paths.StateDir)
+	if err != nil || unit.InstallID.String() == old.InstallID {
+		t.Fatalf("the new identity: %v", err)
+	}
+	store, err = engine.Open(paths.StateDir, unit.InstallID.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if recs := store.Untracked(); !store.Corrupt() || !reflect.DeepEqual(recs, want) {
+		t.Errorf("the new install's first run remembers %+v (discarded=%v), want the marked and the deleted folder", recs, store.Corrupt())
 	}
 }

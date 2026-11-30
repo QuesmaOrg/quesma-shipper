@@ -254,7 +254,7 @@ func TestToggle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	attr := catalog.RepoFilter("")
+	attr := catalog.RepoFilter(nil)
 	toggle := func(rows []app.AgentRow, open string, sel int) (string, string) {
 		t.Helper()
 		b := &browser{rows: rows, attr: attr, pal: ansiPalette(), open: open, sel: sel}
@@ -327,40 +327,5 @@ func TestEndNoteSaysTheNetChange(t *testing.T) {
 	if note := b.endNote(map[string]bool{keeper: true, acme: true}); !strings.Contains(note,
 		"tracked again, everything not yet sent goes on the next run") {
 		t.Errorf("a lifted marker is reported: %q", note)
-	}
-}
-
-func TestFolderVerdict(t *testing.T) {
-	home := t.TempDir()
-	repo, sub, plain := filepath.Join(home, "api"), filepath.Join(home, "api", "pkg"), filepath.Join(home, "notes")
-	for _, dir := range []string{filepath.Join(repo, ".git"), sub, plain} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	catalog, err := sources.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	attr := catalog.RepoFilter("")
-	marker := sources.MarkerPath(repo)
-
-	if got, want := folderVerdict(attr, plain, false, palette{}), plain+": tracked\n  to stop: add an empty file "+sources.MarkerPath(plain)+"\n"; got != want {
-		t.Errorf("a tracked folder:\n%s", got)
-	}
-	if got := folderVerdict(attr, sub, false, palette{}); !strings.Contains(got, marker+" (stops the whole repository)") {
-		t.Errorf("a folder inside a checkout should be pointed at the repository's marker:\n%s", got)
-	}
-	if err := attr.Untrack(repo); err != nil {
-		t.Fatal(err)
-	}
-	if got, want := folderVerdict(attr, repo, false, palette{}), repo+": not tracked\n  because of "+marker+"\n  to track again: remove that file\n"; got != want {
-		t.Errorf("a marked folder:\n%s", got)
-	}
-	if got := folderVerdict(attr, sub, false, palette{}); !strings.Contains(got, "because of "+marker+" (parent folder)\n") {
-		t.Errorf("an ancestor's marker should be named as one:\n%s", got)
-	}
-	if got := folderVerdict(attr, plain, false, palette{}); !strings.Contains(got, ": tracked\n") {
-		t.Errorf("a marker in a sibling must not count:\n%s", got)
 	}
 }

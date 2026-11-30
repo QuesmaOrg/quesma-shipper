@@ -59,7 +59,8 @@ func Diagnose(ctx context.Context, build Build, verbose bool) *Report {
 	}
 	doc, docErr := engine.Peek(paths.StateDir)
 	registry := sources.NewRegistry()
-	trackFilter := eff.Catalog.RepoFilter(paths.StateDir)
+	// A ledger that cannot be loaded remembers no folder; the local state row says it is unreadable.
+	trackFilter := eff.Catalog.RepoFilter(doc.Untracked)
 	var probes, agentProbes []sourceProbe
 	untrackedReported, username := false, engine.UsernameFromStateDir(paths.StateDir)
 	for _, src := range eff.Sources {
@@ -88,9 +89,7 @@ func Diagnose(ctx context.Context, build Build, verbose bool) *Report {
 	now := time.Now()
 	agents, agentsCollecting, filesFound := agentRows(agentProbes, familyNames(eff.Catalog), loadLastUpload(paths.StateDir), now, verbose)
 	rep.AgentsCollecting, rep.FilesFound = agentsCollecting, filesFound
-	if folders, err := trackFilter.Untracked(); err == nil {
-		agents = append(agents, untrackedRows(folders, untrackedReported)...)
-	}
+	agents = append(agents, untrackedRows(trackFilter.Untracked(), untrackedReported)...)
 
 	var shipping []Row
 	if env, err := NewFrom(build, eff, paths, remote); err != nil {
@@ -120,10 +119,6 @@ func Diagnose(ctx context.Context, build Build, verbose bool) *Report {
 		if verbose || row.Sev != SevOK {
 			shipping = append(shipping, row)
 		}
-	}
-	if err := trackFilter.Err(); err != nil {
-		shipping = append(shipping, Row{Sev: SevFail, Label: "not tracked folders", Brief: "collection stopped",
-			Detail: err.Error(), Fix: "repair the file, or remove it to forget the folders deleted while marked"})
 	}
 	shipping = append(shipping, scheduleRows(paths.StateDir, now)...)
 	shipping = append(shipping, lastFailureRows(paths.StateDir, now, verbose)...)

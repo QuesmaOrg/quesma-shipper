@@ -45,7 +45,7 @@ func TestManifestNamesTheSessionRepository(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.runWith(func(o *engine.Options) { o.Plan.Ignore = catalog.RepoFilter("") })
+	f.runWith(func(o *engine.Options) { o.Plan.Ignore = catalog.RepoFilter(nil) })
 
 	user := engine.UsernameFromStateDir(f.stateDir)
 	resolved, err := filepath.EvalSymlinks(repo)

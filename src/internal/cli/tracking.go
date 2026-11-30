@@ -33,7 +33,8 @@ func trackingCmd() *cobra.Command {
 			"folder's memory, todos and file-history. The folder is remembered once a run has seen the\n" +
 			"file, so deleting the folder later does not send what its sessions left behind. That a\n" +
 			"folder is marked is itself reported to your organisation: its path and git remotes,\n" +
-			"nothing from inside.\n\n" +
+			"nothing from inside. Removing the file is not reported. A folder marked only after its\n" +
+			"Claude Code transcripts were cleaned up is never seen marked, so its memory is sent.\n\n" +
 			"With folders, says for each whether sessions run there are collected, and why not.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
@@ -51,10 +52,7 @@ func folderVerdicts(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	out := cmd.OutOrStdout()
-	attr, pal := eff.Catalog.RepoFilter(paths.StateDir), paletteFor(out)
-	if err := attr.Err(); err != nil {
-		return err
-	}
+	attr, pal := app.PeekFilter(eff, paths), paletteFor(out)
 	dirs := make([]string, len(args))
 	for i, arg := range args {
 		abs, err := filepath.Abs(arg)
@@ -96,8 +94,14 @@ func folderVerdict(attr *sources.RepoFilter, dir string, reported bool, pal pale
 		return name + styled(pal.green, ": tracked", pal.reset) + "\n" + hint + "\n"
 	}
 	notTracked := name + styled(pal.yellow, ": not tracked", pal.reset) + "\n"
-	if r, deleted := attr.Remembered(dir); deleted {
-		return notTracked + "  " + rememberedReason(r.Dir, dir) + "\n" +
+	r, deleted, _ := attr.Record(dir)
+	if deleted {
+		// The missing folder is named only when it is another one than asked about.
+		gone := "it"
+		if r.Dir != dir {
+			gone = app.HomeTilde(r.Dir)
+		}
+		return notTracked + "  remembered: " + gone + " was marked when last seen, and is gone\n" +
 			"  to track again: create " + app.HomeTilde(r.Dir) + " again without a .notrajectories file\n"
 	}
 	where := ""
@@ -110,32 +114,19 @@ func folderVerdict(attr *sources.RepoFilter, dir string, reported bool, pal pale
 	verdict := notTracked +
 		"  because of " + app.HomeTilde(marker) + where + "\n" +
 		"  to track again: remove that file\n"
-	if r, ok := attr.Reported(dir); ok && reported {
-		verdict += "  " + reportedLine(r) + "\n"
+	if !reported {
+		return verdict
 	}
-	return verdict
-}
-
-// rememberedReason says what is known of a folder not tracked with no marker on disk; it names the
-// missing folder only when that is another one than asked about.
-func rememberedReason(gone, asked string) string {
-	if gone == asked {
-		return "remembered: it was marked when last seen, and is gone"
-	}
-	return "remembered: " + app.HomeTilde(gone) + " was marked when last seen, and is gone"
-}
-
-// A run sees a marker only through a file it attributes to the folder, hence "once a run sees".
-func reportedLine(r sources.UntrackedFolder) string {
-	line := "reported to your organisation once a run sees the marker: the path " + app.HomeTilde(r.Dir)
+	// A run sees a marker only through a file it attributes to the folder, hence "once a run sees".
+	verdict += "  reported to your organisation once a run sees the marker: the path " + app.HomeTilde(r.Dir)
 	if len(r.Remotes) > 0 {
 		remotes := make([]string, len(r.Remotes))
 		for i, rem := range r.Remotes {
 			remotes[i] = rem.Host + "/" + rem.Path
 		}
-		line += " and its git remotes (" + strings.Join(remotes, ", ") + ")"
+		verdict += " and its git remotes (" + strings.Join(remotes, ", ") + ")"
 	}
-	return line + ", nothing from inside"
+	return verdict + ", nothing from inside\n"
 }
 
 func table(heads []string, right []bool, nameCol int, rows [][]string, rowStyle []string, pal palette) string {
@@ -368,10 +359,7 @@ func (b *browser) refresh() error {
 		return err
 	}
 	if b.attr == nil {
-		b.attr = eff.Catalog.RepoFilter(paths.StateDir)
-		if err := b.attr.Err(); err != nil {
-			return err
-		}
+		b.attr = app.PeekFilter(eff, paths)
 	}
 	b.rows = app.Survey(eff, paths, b.attr)
 	if b.agent() == nil {
@@ -515,7 +503,7 @@ func (b *browser) toggle() error {
 		return b.attr.Untrack(r.Dir)
 	}
 	// No marker is left to remove: the folder on disk decides, so it has to come back without one.
-	if rec, deleted := b.attr.Remembered(r.Dir); deleted {
+	if rec, deleted, _ := b.attr.Record(r.Dir); deleted {
 		b.status, b.statusStyle = "not tracked because "+app.HomeTilde(rec.Dir)+" was marked when last seen and is gone, it is tracked again once that folder exists without a .notrajectories file", b.pal.dim
 		return nil
 	}

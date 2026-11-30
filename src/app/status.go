@@ -79,12 +79,9 @@ func CurrentStatus(build Build) (Status, error) {
 		}
 		return st, nil
 	}
-	filter := eff.Catalog.RepoFilter(paths.StateDir)
-	if err := filter.Err(); err != nil {
-		return st, err
-	}
-	rows := Survey(eff, paths, filter)
 	doc, docErr := engine.Peek(paths.StateDir)
+	filter := eff.Catalog.RepoFilter(doc.Untracked)
+	rows := Survey(eff, paths, filter)
 	registry := sources.NewRegistry()
 	for _, a := range rows {
 		if len(a.Repos) == 0 {

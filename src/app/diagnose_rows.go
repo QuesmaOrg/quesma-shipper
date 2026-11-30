@@ -502,22 +502,18 @@ func heldDetail(n int) string {
 	return CountNoun(n, "file") + " held back, not sent: the folder could not be established (usually the transcript is gone)"
 }
 
-// untrackedRows is the one line about folders marked as not tracked; reported says the record of
-// each is uploaded. A folder that is tracked again is not counted.
+// untrackedRows is the one line about folders marked as not tracked; reported says the record of each is uploaded.
 func untrackedRows(folders []sources.UntrackedFolder, reported bool) []Row {
-	marked, gone := 0, 0
+	if len(folders) == 0 {
+		return nil
+	}
+	gone := 0
 	for _, r := range folders {
-		switch r.Status {
-		case sources.FolderMarked:
-			marked++
-		case sources.FolderGone:
+		if r.Status == sources.FolderGone {
 			gone++
 		}
 	}
-	if marked+gone == 0 {
-		return nil
-	}
-	detail := CountNoun(marked+gone, "folder")
+	detail := CountNoun(len(folders), "folder")
 	if gone > 0 {
 		detail += fmt.Sprintf(" (%d deleted, remembered)", gone)
 	}
