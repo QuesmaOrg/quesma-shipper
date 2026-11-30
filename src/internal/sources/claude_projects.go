@@ -55,10 +55,6 @@ func (f *RepoFilter) transcriptCWD(src Resolved, c Candidate, enc string) string
 	return f.projectByName(enc)
 }
 
-func (f *RepoFilter) projectCWD(root, enc string) string {
-	return cmp.Or(f.projectHead(root, enc), f.projectByName(enc))
-}
-
 // The first top-level transcript in name order that names a cwd answers; a miss is cached too.
 func (f *RepoFilter) projectHead(root, enc string) string {
 	key := root + "\x00" + enc
@@ -178,7 +174,7 @@ func (f *RepoFilter) contextFolder(src Resolved, c Candidate) contextFolder {
 		if len(parts) < 3 {
 			return contextFolder{}
 		}
-		return contextFolder{cwd: f.projectCWD(src.Root, parts[1]), project: parts[1]}
+		return contextFolder{cwd: cmp.Or(f.projectHead(src.Root, parts[1]), f.projectByName(parts[1])), project: parts[1]}
 	case "file-history":
 		if len(parts) > 2 {
 			sid = parts[1]
@@ -202,10 +198,7 @@ func (f *RepoFilter) contextFolder(src Resolved, c Candidate) contextFolder {
 	}
 	// A session found in several project directories: a marked folder wins, else the first known.
 	for _, enc := range encs {
-		cwd := f.fileCWD(filepath.Join(src.Root, "projects", enc, sid+".jsonl"))
-		if cwd == "" {
-			cwd = f.projectCWD(src.Root, enc)
-		}
+		cwd := cmp.Or(f.fileCWD(filepath.Join(src.Root, "projects", enc, sid+".jsonl")), f.projectHead(src.Root, enc), f.projectByName(enc))
 		if cwd == "" {
 			continue
 		}

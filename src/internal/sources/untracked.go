@@ -10,7 +10,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -211,13 +210,8 @@ func untrackedCandidate(r UntrackedFolder, username string) Candidate {
 	_ = enc.Encode(rec)
 	payload := Payload{Bytes: body.Bytes(), MTime: since}
 	name := sha256.Sum256([]byte(rec.Folder))
-	digest := sha256.Sum256(payload.Bytes)
 	path := "untracked/" + hex.EncodeToString(name[:16]) + ".jsonl"
-	return Candidate{
-		Path: path, RelPath: path, Size: int64(len(payload.Bytes)),
-		// Unchanged files are told by size and mtime alone, so the bytes' digest rides in the
-		// sub-second part of the mtime: a remote that changes re-sends the record.
-		MTime: since.Add(time.Duration(binary.BigEndian.Uint32(digest[:4]) % uint32(time.Second))),
-		Load:  func(context.Context) (Payload, error) { return payload, nil },
-	}
+	// Unchanged is told by size and mtime, so a changed remote goes out with the next status change.
+	return Candidate{Path: path, RelPath: path, Size: int64(len(payload.Bytes)), MTime: since,
+		Load: func(context.Context) (Payload, error) { return payload, nil }}
 }

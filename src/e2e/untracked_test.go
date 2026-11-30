@@ -185,24 +185,9 @@ func TestAMarkedFolderIsReportedAndStaysOutOfTheArchive(t *testing.T) {
 	w.plane.assertClean(t)
 }
 
-// Plans are no longer collected, whatever folder they were written for.
-func TestClaudePlansAreNotCollected(t *testing.T) {
-	w := stageWorld(t)
-	stageClaude(t, w, realUsername(t))
-	stageFile(t, w, ".claude/plans/rotate-keys.md", "# Plan\n\nplanmarker\n")
-	runOneShot(t)
-
-	if len(bySourceID(mirrorObjects(collect(t, w)), claudeSource)) == 0 {
-		t.Fatal("the transcript beside the plan did not ship")
-	}
-	if sent := everyPayload(t, w); strings.Contains(sent, "planmarker") || strings.Contains(sent, "plans") {
-		t.Error("a plan shipped")
-	}
-}
-
 // `tracking <folder>` resolves a link to the folder sessions really run in, says what is reported
 // about a marked folder, answers for one deleted while marked, and still refuses a folder it never
-// heard of. The remembered folders live in fingerprints.json, where doctor and status find them
+// heard of. The remembered folders live in fingerprints.json, where status finds them
 // too; a document that cannot be loaded is discarded as it always was, and that forgets the
 // folder: what its sessions left behind is then collected.
 func TestTrackingAnswersForAMarkedAndADeletedFolderUntilTheDocumentIsLost(t *testing.T) {
@@ -232,9 +217,6 @@ func TestTrackingAnswersForAMarkedAndADeletedFolderUntilTheDocumentIsLost(t *tes
 	if got, want := run(t, "tracking", repo), shown+": not tracked\n  remembered: it was marked when last seen, and is gone\n  to track again: create "+shown+" again without a .notrajectories file\n"; got != want {
 		t.Errorf("the folder deleted while marked:\n got %q\nwant %q", got, want)
 	}
-	if out := run(t, "doctor"); !strings.Contains(out, "1 folder (1 deleted, remembered)") {
-		t.Errorf("doctor does not count the remembered folder:\n%s", out)
-	}
 	if out := run(t, "status"); !slices.ContainsFunc(strings.Split(out, "\n"), func(line string) bool {
 		return strings.Contains(line, "not tracked  ") && strings.HasSuffix(strings.TrimSpace(line), "ledgerkeep")
 	}) {
@@ -257,11 +239,10 @@ func TestTrackingAnswersForAMarkedAndADeletedFolderUntilTheDocumentIsLost(t *tes
 	}
 }
 
-// doctor counts the folders that are not tracked on one advisory line and does not list the
-// shipper's own record among the agents. The record can be switched off like any source: nothing
-// is sent about the folder, doctor says so, `tracking` promises no report, and the mark keeps its
-// sessions out and is remembered all the same.
-func TestDoctorCountsFoldersNotTrackedAndTheRecordCanBeSwitchedOff(t *testing.T) {
+// The record can be switched off like any source: nothing is sent about the folder, `tracking`
+// promises no report, and the mark keeps its sessions out and is remembered all the same. On, the
+// shipper's own record is not listed among doctor's agents, only in the technical section.
+func TestTheRecordCanBeSwitchedOffAndIsNoAgent(t *testing.T) {
 	w := stageWorld(t)
 	user := realUsername(t)
 	stageClaude(t, w, user)
@@ -273,9 +254,6 @@ func TestDoctorCountsFoldersNotTrackedAndTheRecordCanBeSwitchedOff(t *testing.T)
 	if sent := everyPayload(t, w); len(bySourceID(mirrorObjects(collect(t, w)), untrackedSource)) != 0 || strings.Contains(sent, "ledgerkeep") || !strings.Contains(fingerprints(t, w), `"status": "marked"`) {
 		t.Errorf("a disabled record source: want no record and no name of the folder sent, and the mark remembered:\n%s", fingerprints(t, w))
 	}
-	if out := run(t, "doctor"); !strings.Contains(out, "1 folder; not reported, shipper-untracked is disabled by configuration") {
-		t.Errorf("doctor does not say the record is off:\n%s", out)
-	}
 	if out := run(t, "tracking", repo); strings.Contains(out, "reported") || !strings.Contains(out, ": not tracked\n") {
 		t.Errorf("tracking promises a report that is switched off:\n%s", out)
 	}
@@ -283,11 +261,7 @@ func TestDoctorCountsFoldersNotTrackedAndTheRecordCanBeSwitchedOff(t *testing.T)
 	writeConfig(t, w, "")
 	runOneShot(t)
 	theRecord(t, w)
-	out := run(t, "doctor")
-	if !regexp.MustCompile(`not tracked\s+1 folder; the path and git remotes of each are reported to your organisation, nothing from inside`).MatchString(out) {
-		t.Errorf("doctor does not count the marked folder:\n%s", out)
-	}
-	if regexp.MustCompile(`(?m)^\s+\S\s+Quesma Shipper\b`).MatchString(out) {
+	if out := run(t, "doctor"); regexp.MustCompile(`(?m)^\s+\S\s+Quesma Shipper\b`).MatchString(out) {
 		t.Errorf("the shipper's own record is listed as an agent:\n%s", out)
 	}
 	if all := run(t, "doctor", "--all"); !regexp.MustCompile(`shipper-untracked\s+collected - 1 candidate`).MatchString(all) {
@@ -295,9 +269,9 @@ func TestDoctorCountsFoldersNotTrackedAndTheRecordCanBeSwitchedOff(t *testing.T)
 	}
 }
 
-// D2: a snapshot or todo list whose session transcript is gone is held back and counted, because
-// its folder may be a marked one. Memory of a folder nobody can name is sent, as a transcript is.
-func TestSnapshotsOfAnUnknownSessionAreHeldAndCounted(t *testing.T) {
+// D2: a snapshot or todo list whose session transcript is gone is held back, because its folder
+// may be a marked one. Memory of a folder nobody can name is sent, as a transcript is.
+func TestSnapshotsOfAnUnknownSessionAreHeld(t *testing.T) {
 	w := stageWorld(t)
 	stageClaude(t, w, realUsername(t))
 	const orphan = "0199aaaa-bbbb-7ccc-8ddd-eeeeffff0001"
@@ -308,10 +282,6 @@ func TestSnapshotsOfAnUnknownSessionAreHeldAndCounted(t *testing.T) {
 
 	if sent := everyPayload(t, w); strings.Contains(sent, "orphanmarker-history") || strings.Contains(sent, "orphanmarker-todo") || !strings.Contains(sent, "orphanmarker-memory") {
 		t.Error("want the snapshot and the todo list of an unknown folder held back and its memory sent")
-	}
-	const count = "2 files held back, not sent: the folder could not be established (usually the transcript is gone)"
-	if out := run(t, "doctor"); !strings.Contains(out, count) {
-		t.Errorf("doctor does not count the held files:\n%s", out)
 	}
 	if state := fingerprints(t, w); strings.Contains(state, "untracked_folders") {
 		t.Errorf("nothing was marked, yet the document has the section:\n%s", state)

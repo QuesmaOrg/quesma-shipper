@@ -163,7 +163,7 @@ behind. The limits:
 - Memory whose folder was never resolved is sent, as a transcript that names no folder is: its
   transcripts are gone and its directory name is recorded for no marked folder.
 - A todos or file-history file whose folder cannot be established (usually its session transcript
-  is gone) is held back, not sent. `doctor` and the audit log count these files; on a first
+  is gone) is held back, not sent. The audit log counts these files; on a first
   install the ones older than their transcripts are never collected.
 - A served or local `include` for `claude-code-context` replaces the default list, so it can name
   `plans/**` again.
@@ -180,8 +180,9 @@ These records are produced by the shipper itself:
   run has seen marked: its path with the username replaced by a placeholder, the repository's git
   remotes as name, host and path (none for a plain folder), `marked` or `folder_gone`,
   since when, when the mark was first seen, and a random value that keeps the object's hashes from being
-  guessed from the path. Nothing else is read from inside the folder. A record is sent again only
-  when it changes, stays outside `max_files_per_run`, skips scrubbing and ships encrypted. This
+  guessed from the path. Nothing else is read from inside the folder. A record is sent again when
+  its status changes; a changed remote is reported with the next status change. It counts against
+  `max_files_per_run` like any file, skips scrubbing and ships encrypted. This
   reverses earlier builds, which reported nothing about a marked folder: the first run of this
   build that sees an existing marker uploads its record with no action by the developer. Without a
   key, the number of records of an install is visible, their content is not. `enabled: false` for the source stops the records, not the marks.

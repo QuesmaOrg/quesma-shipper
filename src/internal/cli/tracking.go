@@ -53,8 +53,12 @@ func folderVerdicts(cmd *cobra.Command, args []string) error {
 	}
 	out := cmd.OutOrStdout()
 	attr, pal := app.PeekFilter(eff, paths), paletteFor(out)
-	dirs := make([]string, len(args))
-	for i, arg := range args {
+	reported := slices.ContainsFunc(eff.Sources, func(s config.ResolvedSource) bool {
+		return s.ID == sources.UntrackedSourceID && s.Enabled
+	})
+	// Nothing is printed unless every folder has an answer.
+	var verdicts strings.Builder
+	for _, arg := range args {
 		abs, err := filepath.Abs(arg)
 		if err != nil {
 			return err
@@ -69,14 +73,9 @@ func folderVerdicts(cmd *cobra.Command, args []string) error {
 				return fmt.Errorf("%s: no such directory", arg)
 			}
 		}
-		dirs[i] = abs
+		verdicts.WriteString(folderVerdict(attr, abs, reported, pal))
 	}
-	reported := slices.ContainsFunc(eff.Sources, func(s config.ResolvedSource) bool {
-		return s.ID == sources.UntrackedSourceID && s.Enabled
-	})
-	for _, dir := range dirs {
-		fmt.Fprint(out, folderVerdict(attr, dir, reported, pal))
-	}
+	fmt.Fprint(out, verdicts.String())
 	return nil
 }
 
@@ -84,7 +83,7 @@ func folderVerdicts(cmd *cobra.Command, args []string) error {
 // same answer. reported says the record of a marked folder is uploaded.
 func folderVerdict(attr *sources.RepoFilter, dir string, reported bool, pal palette) string {
 	name := styled(pal.bold, app.HomeTilde(dir), pal.reset)
-	marker, off := attr.Marker(dir)
+	r, deleted, off := attr.Record(dir)
 	if !off {
 		repo := attr.RepoDirOf(dir)
 		hint := "  to stop: add an empty file " + app.HomeTilde(sources.MarkerPath(repo))
@@ -94,7 +93,6 @@ func folderVerdict(attr *sources.RepoFilter, dir string, reported bool, pal pale
 		return name + styled(pal.green, ": tracked", pal.reset) + "\n" + hint + "\n"
 	}
 	notTracked := name + styled(pal.yellow, ": not tracked", pal.reset) + "\n"
-	r, deleted, _ := attr.Record(dir)
 	if deleted {
 		// The missing folder is named only when it is another one than asked about.
 		gone := "it"
@@ -104,10 +102,10 @@ func folderVerdict(attr *sources.RepoFilter, dir string, reported bool, pal pale
 		return notTracked + "  remembered: " + gone + " was marked when last seen, and is gone\n" +
 			"  to track again: create " + app.HomeTilde(r.Dir) + " again without a .notrajectories file\n"
 	}
-	where := ""
-	if at := filepath.Dir(marker); at != dir {
+	marker, where := sources.MarkerPath(r.Dir), ""
+	if r.Dir != dir {
 		where = " (main checkout)"
-		if strings.HasPrefix(dir, at+string(filepath.Separator)) {
+		if strings.HasPrefix(dir, r.Dir+string(filepath.Separator)) {
 			where = " (parent folder)"
 		}
 	}

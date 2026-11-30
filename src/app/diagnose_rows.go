@@ -252,10 +252,6 @@ func familyRows(name string, probes []sourceProbe, up familyUpload, now time.Tim
 					len(d.Oversize), HumanBytes(largest.Limit), HumanBytes(largest.Size)),
 				fmt.Sprintf("raise sources[%s].max_file_bytes to collect them", src.ID)))
 		}
-		// Not a warning: the files wait on purpose and nothing here is to be fixed.
-		if d.Held > 0 && d.Health == sources.Collected {
-			issues = append(issues, Row{Sev: SevDim, Sub: true, Label: "  " + part, Detail: heldDetail(d.Held)})
-		}
 		issues = append(issues, enricherIssues(name, src)...)
 	}
 
@@ -485,9 +481,6 @@ func discoveryRows(src config.ResolvedSource, d sources.Discovery) []Row {
 			Detail: fmt.Sprintf("%d path(s) unreadable during discovery - %s", d.Unreadable, d.UnreadableReason),
 			Fix:    "first failing path: " + d.UnreadableExample})
 	}
-	if d.Held > 0 && d.Health == sources.Collected {
-		rows = append(rows, Row{Sev: SevDim, Label: "  held", Detail: heldDetail(d.Held)})
-	}
 	if len(d.Oversize) > 0 {
 		largest := largestOversize(d.Oversize)
 		rows = append(rows, Row{Sev: SevWarn, Label: "  size cap",
@@ -496,33 +489,6 @@ func discoveryRows(src config.ResolvedSource, d sources.Discovery) []Row {
 			Fix: fmt.Sprintf("raise sources[%s].max_file_bytes to collect them", src.ID)})
 	}
 	return rows
-}
-
-func heldDetail(n int) string {
-	return CountNoun(n, "file") + " held back, not sent: the folder could not be established (usually the transcript is gone)"
-}
-
-// untrackedRows is the one line about folders marked as not tracked; reported says the record of each is uploaded.
-func untrackedRows(folders []sources.UntrackedFolder, reported bool) []Row {
-	if len(folders) == 0 {
-		return nil
-	}
-	gone := 0
-	for _, r := range folders {
-		if r.Status == sources.FolderGone {
-			gone++
-		}
-	}
-	detail := CountNoun(len(folders), "folder")
-	if gone > 0 {
-		detail += fmt.Sprintf(" (%d deleted, remembered)", gone)
-	}
-	if reported {
-		detail += "; the path and git remotes of each are reported to your organisation, nothing from inside"
-	} else {
-		detail += "; not reported, " + sources.UntrackedSourceID + " is disabled by configuration"
-	}
-	return []Row{{Sev: SevDim, Label: "not tracked", Detail: detail}}
 }
 
 func controlPlaneRows(enr *controlplane.Enrollment, enrErr error,

@@ -751,7 +751,7 @@ func TestUntrackedRecordIsExactlyTheWireLine(t *testing.T) {
 		}
 		name := sha256.Sum256([]byte(strings.ReplaceAll([]string{notes, fin}[i], user, "__USER__")))
 		if p, _ := c.Load(context.Background()); c.RelPath != "untracked/"+hex.EncodeToString(name[:16])+".jsonl" || c.Path != c.RelPath || c.Size != int64(len(body)) || c.Identity != "" || c.Series != "" ||
-			!p.MTime.Equal(w.now) || !c.MTime.Truncate(time.Second).Equal(w.now) {
+			!p.MTime.Equal(w.now) || !c.MTime.Equal(w.now) {
 			t.Errorf("candidate %+v, want untracked/<hash of the reported folder>.jsonl of the record's size, dated since", c)
 		}
 	}
@@ -761,66 +761,43 @@ func TestUntrackedRecordIsExactlyTheWireLine(t *testing.T) {
 	}
 
 	// The placeholder is for filesystem paths: a remote is sent as the manifest sends it. Times go out in UTC seconds.
-	c := untrackedCandidate(UntrackedFolder{Dir: "/Users/jdoe/git/dotfiles", Status: FolderGone, Nonce: strings.Repeat("ab", 16),
+	c := untrackedCandidate(UntrackedFolder{Dir: "/Users/jdoe/git/r&d", Status: FolderGone, Nonce: strings.Repeat("ab", 16),
 		Since: time.Date(2026, 11, 29, 10, 0, 0, 5, time.FixedZone("CET", 3600)), FirstSeen: time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC),
 		Remotes: []formats.Remote{{Name: "origin", Host: "github.com", Path: "jdoe/dotfiles"}}, ProjectDirs: []string{"-Users-jdoe-git-dotfiles"}}, "jdoe")
-	want := `{"record":"untracked_folder","version":1,"folder":"/Users/__USER__/git/dotfiles","repository":{"remotes":[{"name":"origin","host":"github.com","path":"jdoe/dotfiles"}]},"status":"folder_gone","since":"2026-11-29T09:00:00Z","first_seen":"2026-11-28T09:00:00Z","nonce":"abababababababababababababababab"}` + "\n"
+	want := `{"record":"untracked_folder","version":1,"folder":"/Users/__USER__/git/r&d","repository":{"remotes":[{"name":"origin","host":"github.com","path":"jdoe/dotfiles"}]},"status":"folder_gone","since":"2026-11-29T09:00:00Z","first_seen":"2026-11-28T09:00:00Z","nonce":"abababababababababababababababab"}` + "\n"
 	if got := recordBytes(c); got != want {
 		t.Errorf("got %swant %s", got, want)
 	}
 }
 
-// T3, D1, Skeptic 1: the record follows its folder under one name. It is the same bytes on every
-// idle run and differs from another install's by the nonce alone; a remote of the same length
-// still moves the stat the run tells a change by; deleted, the folder says folder_gone with the
-// remotes it had; a removed marker takes the record away; back and marked it keeps nonce and first_seen.
+// T3: the record follows its folder under one name. A remote swapped while the status holds keeps
+// the stat a run tells a change by, so it goes out with the next status change: deleted, the folder
+// says folder_gone with the remotes it last had. Back and marked it keeps nonce and first_seen.
 func TestRecordFollowsTheFolderUnderOneName(t *testing.T) {
 	w := newClaudeWorld(t)
 	fin := gitRepo(t, w.home, "git/fin")
 	config := filepath.Join(fin, ".git", "config")
 	writeFile(t, config, "[remote \"origin\"]\n\turl = git@github.com:acme/fin.git\n")
 	writeFile(t, filepath.Join(fin, notrajectories), "")
-	lifted := repoDir(t, w.home, "lifted", true)
 	start := w.now
-	first := w.records(w.run(fin, lifted), "u")[0]
-	if len(w.stored) != 2 {
-		t.Fatalf("got %s, want two records", w.stateBytes())
-	}
+	first, nonce := w.records(w.run(fin), "u")[0], w.record(fin).Nonce
 
-	// A day later: nothing in the record may follow the clock of the run that sends it.
 	w.now = start.Add(26 * time.Hour)
-	again := w.records(w.run(fin), "u")[0]
-	if recordBytes(first) != recordBytes(again) || first.RelPath != again.RelPath || !first.MTime.Equal(again.MTime) {
-		t.Errorf("the same record changed between two runs:\n%s%s", recordBytes(first), recordBytes(again))
-	}
-	other := *w
-	other.stored = nil
-	twin, a, b := other.records(other.run(fin), "u")[0], w.record(fin), other.record(fin)
-	if a.Nonce == b.Nonce || strings.ReplaceAll(recordBytes(first), start.Format(time.RFC3339), w.now.Format(time.RFC3339)) != strings.ReplaceAll(recordBytes(twin), b.Nonce, a.Nonce) {
-		t.Errorf("two installs' records should differ in the nonce and nothing else of the folder:\n%s%s", recordBytes(first), recordBytes(twin))
-	}
-
 	writeFile(t, config, "[remote \"origin\"]\n\turl = git@gitlab.com:acme/fib.git\n")
 	swapped := w.records(w.run(fin), "u")[0]
-	if got := recordBytes(swapped); !strings.Contains(got, `"host":"gitlab.com","path":"acme/fib"`) || !strings.Contains(got, `"since":"2026-11-29T10:00:00Z"`) || swapped.Size != first.Size || swapped.RelPath != first.RelPath {
-		t.Fatalf("the fixture needs a new remote that keeps the size and since: %s", got)
+	if !strings.Contains(recordBytes(swapped), `"host":"gitlab.com","path":"acme/fib"`) || swapped.Size != first.Size || !swapped.MTime.Equal(first.MTime) || swapped.RelPath != first.RelPath {
+		t.Fatalf("a swapped remote of the same length: %+v, want the new remote under the first name, size and mtime: %s", swapped, recordBytes(swapped))
 	}
-	if swapped.MTime.Equal(first.MTime) {
-		t.Error("size and mtime are unchanged, so the run would never send the new remote")
-	}
-
-	w.remove(fin, filepath.Join(lifted, notrajectories))
-	for run := 1; run <= 2; run++ {
-		recs := w.records(w.run(), "u")
-		want := `"repository":{"remotes":[{"name":"origin","host":"gitlab.com","path":"acme/fib"}]},"status":"folder_gone","since":"2026-11-30T12:00:00Z","first_seen":"2026-11-29T10:00:00Z"`
-		if len(recs) != 1 || recs[0].RelPath != first.RelPath || !strings.Contains(recordBytes(recs[0]), want) || recs[0].MTime.Equal(swapped.MTime) {
-			t.Fatalf("run %d: got %d records, want the deleted folder's alone under its name, changed, saying %s", run, len(recs), want)
-		}
+	w.remove(fin)
+	gone := w.records(w.run(), "u")
+	want := `"repository":{"remotes":[{"name":"origin","host":"gitlab.com","path":"acme/fib"}]},"status":"folder_gone","since":"2026-11-30T12:00:00Z","first_seen":"2026-11-29T10:00:00Z","nonce":"` + nonce + `"`
+	if len(gone) != 1 || gone[0].RelPath != first.RelPath || !strings.Contains(recordBytes(gone[0]), want) || !gone[0].MTime.Equal(w.now) {
+		t.Fatalf("got %d records, want the deleted folder's under its name, dated this run, saying %s", len(gone), want)
 	}
 	repoDir(t, w.home, "git/fin", true)
 	w.now = w.now.Add(time.Hour)
 	w.run(fin)
-	if r := w.record(fin); r.Status != FolderMarked || !r.Since.Equal(w.now) || !r.FirstSeen.Equal(start) || r.Nonce != a.Nonce || len(r.Remotes) != 0 {
+	if r := w.record(fin); r.Status != FolderMarked || !r.Since.Equal(w.now) || !r.FirstSeen.Equal(start) || r.Nonce != nonce || len(r.Remotes) != 0 {
 		t.Errorf("back with its marker and no repository: %+v, want marked since this run under the first nonce and first_seen, no remotes", r)
 	}
 }

@@ -369,11 +369,6 @@ func Run(ctx context.Context, st *Store, o Options) (rep Report, err error) {
 
 		pass := sourcePass{o: o, store: store, src: src, disc: disc, rep: &rep, out: &out,
 			budget: &budget, staging: len(enrichers) > 0}
-		if src.ID == sources.UntrackedSourceID {
-			// Outside max_files_per_run: this source runs last, so a backlog would hold back the one record that says why files are missing.
-			own := math.MaxInt
-			pass.budget = &own
-		}
 		if err := pass.runEnriched(ctx, enrichers); err != nil {
 			if stopsRun(err) {
 				rep.Sources = append(rep.Sources, out)

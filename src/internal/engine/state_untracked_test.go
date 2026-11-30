@@ -44,7 +44,7 @@ func TestRememberedFoldersAreStoredOnChangeAndRoundTrip(t *testing.T) {
 		t.Fatalf("nothing to remember wrote the document: %v", err)
 	}
 	set(want[1], want[0])
-	before, stat := readFile(t, path), mtimeOf(t, path)
+	before, stat := readFile(t, path), statMTime(t, path)
 	if info, _ := os.Lstat(path); runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Errorf("mode %#o, want 0600", info.Mode().Perm())
 	}
@@ -57,7 +57,7 @@ func TestRememberedFoldersAreStoredOnChangeAndRoundTrip(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "dir is not an absolute, cleaned path") {
 		t.Errorf("SetUntracked = %v, want an error naming %s and the field", err, path)
 	}
-	if string(readFile(t, path)) != string(before) || !mtimeOf(t, path).Equal(stat) || !reflect.DeepEqual(s.Untracked(), want) {
+	if string(readFile(t, path)) != string(before) || !statMTime(t, path).Equal(stat) || !reflect.DeepEqual(s.Untracked(), want) {
 		t.Error("storing the same folders, or a refused record, rewrote fingerprints.json or changed the store")
 	}
 

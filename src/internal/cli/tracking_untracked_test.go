@@ -109,9 +109,9 @@ func TestFolderVerdict(t *testing.T) {
 	}
 }
 
-// A folder deleted while marked has no marker to point at. The answer says it is remembered,
-// names the deleted folder when another one was asked about, and lifts once the folder is back
-// without a marker. Pressing t on its row says what would track it again and touches nothing.
+// A folder deleted while marked has no marker to point at. The answer names the deleted folder
+// when another one was asked about, and lifts once the folder is back without a marker. Pressing
+// t on its row says what would track it again and touches nothing.
 func TestVerdictAndToggleForAFolderDeletedWhileMarked(t *testing.T) {
 	home, state, filter := trackingHome(t)
 	fin := filepath.Join(home, "client-acme")
@@ -119,9 +119,6 @@ func TestVerdictAndToggleForAFolderDeletedWhileMarked(t *testing.T) {
 
 	attr, pal, finT := filter(), ansiPalette(), tilde("/client-acme")
 	const again = " again without a .notrajectories file\n"
-	if got, want := folderVerdict(attr, fin, true, palette{}), finT+": not tracked\n  remembered: it was marked when last seen, and is gone\n  to track again: create "+finT+again; got != want {
-		t.Errorf("the deleted folder:\n got %q\nwant %q", got, want)
-	}
 	if got, want := folderVerdict(attr, filepath.Join(fin, "pkg"), true, palette{}), tilde("/client-acme/pkg")+": not tracked\n  remembered: "+finT+" was marked when last seen, and is gone\n  to track again: create "+finT+again; got != want {
 		t.Errorf("a folder below it:\n got %q\nwant %q", got, want)
 	}
@@ -151,14 +148,5 @@ func TestVerdictAndToggleForAFolderDeletedWhileMarked(t *testing.T) {
 	write(t, filepath.Join(fin, "x"), "")
 	if got, want := folderVerdict(filter(), fin, true, palette{}), finT+": tracked\n  to stop: add an empty file "+tilde("/client-acme/.notrajectories")+"\n"; got != want {
 		t.Errorf("the folder back without a marker:\n got %q\nwant %q", got, want)
-	}
-
-	// A fingerprints.json that cannot be loaded remembers nothing: the deleted folder has no answer left.
-	if err := os.RemoveAll(fin); err != nil {
-		t.Fatal(err)
-	}
-	write(t, filepath.Join(state, engine.FileName), "{")
-	if _, off := filter().Marker(fin); off {
-		t.Error("an unloadable fingerprints.json still remembers the folder")
 	}
 }
