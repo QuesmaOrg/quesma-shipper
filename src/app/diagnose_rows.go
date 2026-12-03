@@ -226,7 +226,7 @@ func familyRows(name string, probes []sourceProbe, up familyUpload, now time.Tim
 		case sources.AgentAbsent:
 			absent++
 		case sources.RootPresentNoMatch:
-			if d.Ignored {
+			if d.Ignored || d.Held > 0 {
 				disabled = append(disabled, Row{Sev: SevDim, Label: "  " + part, Detail: d.Reason})
 				break
 			}
@@ -466,7 +466,7 @@ func discoveryRows(src config.ResolvedSource, d sources.Discovery) []Row {
 		// Every health other than Collected reports the same line and differs only in severity and fix.
 		sev, fix := SevWarn, ""
 		switch {
-		case d.Health == sources.AgentAbsent, d.Health == sources.RootPresentNoMatch && d.Ignored:
+		case d.Health == sources.AgentAbsent, d.Health == sources.RootPresentNoMatch && (d.Ignored || d.Held > 0):
 			sev = SevDim
 		case d.Health == sources.RootPresentNoMatch:
 			fix = "the store may have moved, files there are not collected"

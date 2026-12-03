@@ -130,7 +130,8 @@ type Plan struct {
 	Deny *sources.List
 
 	// Ignore drops candidates of an ignored repository and names the rest's. Nil is the ordinary
-	// state and means nothing is ignored and no repository is recorded.
+	// state and means nothing is ignored and no repository is recorded. A run stores back the
+	// folders it remembers, so build it from the store's own.
 	Ignore *sources.RepoFilter
 
 	ConfigVersion int
@@ -296,6 +297,12 @@ func Run(ctx context.Context, st *Store, o Options) (rep Report, err error) {
 		for i, c := range disc.Candidates {
 			disc.Candidates[i].Repository = o.Plan.Ignore.Repository(src, c)
 		}
+		// Before this source commits anything: a mark must be remembered by the run that honoured it.
+		if !o.DryRun && o.Plan.Ignore != nil {
+			if err := st.SetUntracked(o.Plan.Ignore.Untracked()); err != nil {
+				return rep, err
+			}
+		}
 		out.Health = disc.Health
 		out.Sniff = disc.Sniff
 		out.AgentVersion = disc.AgentVersion
@@ -323,6 +330,16 @@ func Run(ctx context.Context, st *Store, o Options) (rep Report, err error) {
 				File:          disc.UnreadableExample,
 				ConfigVersion: o.Plan.ConfigVersion,
 				Reason:        "not readable during discovery: " + disc.UnreadableReason,
+			})
+		}
+
+		out.Held = disc.Held
+		if out.Held > 0 {
+			_ = o.Log.Append(auditlog.Entry{
+				Decision:      auditlog.DecisionSkipped,
+				SourceID:      src.ID,
+				ConfigVersion: o.Plan.ConfigVersion,
+				Reason:        fmt.Sprintf("held back %d file(s): the folder could not be established (usually the transcript is gone)", out.Held),
 			})
 		}
 

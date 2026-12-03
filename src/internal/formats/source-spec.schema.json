@@ -69,7 +69,7 @@
           "items": { "type": "string", "minLength": 1 }
         },
         "max_file_bytes": {
-          "description": "Files above this ship as metadata_only inventory records instead of content.",
+          "description": "Files above this are never read or collected; each is reported as over the size cap.",
           "type": "integer",
           "minimum": 1
         },
@@ -112,7 +112,7 @@
         },
 
         "emit": {
-          "description": "The account record kind or dedicated session collector.",
+          "description": "The account record kind, dedicated session collector, or shipper-authored record.",
           "type": "string",
           "minLength": 1
         }
@@ -170,6 +170,7 @@
         "account",
         "cursor_usage",
         "file_glob",
+        "metadata_only",
         "sidecar"
       ]
     },

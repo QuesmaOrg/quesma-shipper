@@ -6,6 +6,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -17,20 +18,111 @@ import (
 	"golang.org/x/term"
 
 	"github.com/QuesmaOrg/quesma-shipper/app"
+	"github.com/QuesmaOrg/quesma-shipper/internal/config"
 	"github.com/QuesmaOrg/quesma-shipper/internal/sources"
 )
 
 func trackingCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "tracking",
+		Use:   "tracking [folder...]",
 		Short: "What is collected, per agent and repository",
 		Long: "What is collected, per agent and repository: size, what is still to be sent, when\n" +
 			"it was last used. Press `t` on a repository to stop collecting from it (a `.notrajectories`\n" +
-			"file is placed there, what was already sent stays sent) or to start again.",
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error { return browseTracking(cmd) },
+			"file is placed there, what was already sent stays sent) or to start again.\n\n" +
+			"A `.notrajectories` file stops the sessions run in that folder and, for Claude Code, the\n" +
+			"folder's memory, todos and file-history. The folder is remembered once a run has seen the\n" +
+			"file, so deleting the folder later does not send what its sessions left behind. That a\n" +
+			"folder is marked is itself reported to your organisation, with any text in the file as\n" +
+			"the reason (at most 1024 bytes, scrubbed like everything sent): not its path, its git\n" +
+			"remotes or its contents. Removing the file is not reported. A folder marked only after its\n" +
+			"Claude Code transcripts were cleaned up is never seen marked, so its memory is sent.\n\n" +
+			"With folders, says for each whether sessions run there are collected, and why not.",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return folderVerdicts(cmd, args)
+			}
+			return browseTracking(cmd)
+		},
 	}
 	return cmd
+}
+
+func folderVerdicts(cmd *cobra.Command, args []string) error {
+	eff, paths, err := app.ResolveEffective()
+	if err != nil {
+		return err
+	}
+	out := cmd.OutOrStdout()
+	attr, pal, reported := app.PeekFilter(eff, paths), paletteFor(out), recordReported(eff)
+	// Nothing is printed unless every folder has an answer.
+	var verdicts strings.Builder
+	for _, arg := range args {
+		abs, err := filepath.Abs(arg)
+		if err != nil {
+			return err
+		}
+		// Sessions record the folder they really ran in, so a link is answered for its target.
+		if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+			abs = resolved
+		}
+		if info, err := os.Stat(abs); err != nil || !info.IsDir() {
+			// A missing folder has an answer whenever collection would not track it.
+			if _, off := attr.Marker(abs); !off {
+				return fmt.Errorf("%s: no such directory", arg)
+			}
+		}
+		verdicts.WriteString(folderVerdict(attr, abs, reported, pal))
+	}
+	fmt.Fprint(out, verdicts.String())
+	return nil
+}
+
+// A run sees a marker only through a file it attributes to the folder, hence "once a run sees".
+const reportedNote = "reported to your organisation once a run sees the marker: that a folder is marked, and any text in the .notrajectories file as the reason; not its path or contents"
+
+func recordReported(eff *config.Effective) bool {
+	return slices.ContainsFunc(eff.Sources, func(s config.ResolvedSource) bool {
+		return s.ID == sources.UntrackedSourceID && s.Enabled
+	})
+}
+
+// folderVerdict answers for sessions started in dir; a folder no agent has run in yet gets the
+// same answer. reported says the record of a marked folder is uploaded.
+func folderVerdict(attr *sources.RepoFilter, dir string, reported bool, pal palette) string {
+	name := styled(pal.bold, app.HomeTilde(dir), pal.reset)
+	r, deleted, off := attr.Record(dir)
+	if !off {
+		repo := attr.RepoDirOf(dir)
+		hint := "  to stop: add an empty file " + app.HomeTilde(sources.MarkerPath(repo))
+		if repo != dir {
+			hint += " (stops the whole repository)"
+		}
+		return name + styled(pal.green, ": tracked", pal.reset) + "\n" + hint + "\n"
+	}
+	notTracked := name + styled(pal.yellow, ": not tracked", pal.reset) + "\n"
+	if deleted {
+		// The missing folder is named only when it is another one than asked about.
+		gone := "it"
+		if r.Dir != dir {
+			gone = app.HomeTilde(r.Dir)
+		}
+		return notTracked + "  remembered: " + gone + " was marked when last seen, and is gone\n" +
+			"  to track again: create " + app.HomeTilde(r.Dir) + " again without a .notrajectories file\n"
+	}
+	marker, where := sources.MarkerPath(r.Dir), ""
+	if r.Dir != dir {
+		where = " (main checkout)"
+		if strings.HasPrefix(dir, r.Dir+string(filepath.Separator)) {
+			where = " (parent folder)"
+		}
+	}
+	verdict := notTracked +
+		"  because of " + app.HomeTilde(marker) + where + "\n" +
+		"  to track again: remove that file\n"
+	if reported {
+		verdict += "  " + reportedNote + "\n"
+	}
+	return verdict
 }
 
 func table(heads []string, right []bool, nameCol int, rows [][]string, rowStyle []string, pal palette) string {
@@ -244,6 +336,8 @@ type browser struct {
 	attr *sources.RepoFilter
 	rows []app.AgentRow
 	pal  palette
+	// reported says the record of a marked folder is uploaded.
+	reported bool
 
 	open        string
 	sel         int
@@ -263,8 +357,9 @@ func (b *browser) refresh() error {
 		return err
 	}
 	if b.attr == nil {
-		b.attr = eff.Catalog.RepoFilter()
+		b.attr = app.PeekFilter(eff, paths)
 	}
+	b.reported = recordReported(eff)
 	b.rows = app.Survey(eff, paths, b.attr)
 	if b.agent() == nil {
 		b.open = ""
@@ -404,7 +499,15 @@ func (b *browser) toggle() error {
 	}
 	if !r.Off {
 		b.status = ""
+		if b.reported {
+			b.status, b.statusStyle = reportedNote, b.pal.dim
+		}
 		return b.attr.Untrack(r.Dir)
+	}
+	// No marker is left to remove: the folder on disk decides, so it has to come back without one.
+	if rec, deleted, _ := b.attr.Record(r.Dir); deleted {
+		b.status, b.statusStyle = "not tracked because "+app.HomeTilde(rec.Dir)+" was marked when last seen and is gone, it is tracked again once that folder exists without a .notrajectories file", b.pal.dim
+		return nil
 	}
 	own := sources.MarkerPath(r.Dir)
 	if !slices.Contains(r.Markers, own) {
