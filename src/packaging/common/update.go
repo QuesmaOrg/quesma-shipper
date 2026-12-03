@@ -34,6 +34,7 @@ type Release struct {
 	Version     string            `json:"version"`
 	PublishedAt time.Time         `json:"published_at"`
 	Targets     map[string]string `json:"targets"`
+	SHA256      map[string]string `json:"sha256"`
 }
 
 // Options carries what a caller knows; zero timeouts get safe defaults.
@@ -112,6 +113,9 @@ func download(repo *tufupdater.Updater, release Release, selectTarget func(Relea
 	if err != nil {
 		return nil, fmt.Errorf("downloading %s: %w", target, err)
 	}
+	if err := checkTarget(release, target, binary); err != nil {
+		return nil, err
+	}
 	return binary, nil
 }
 
@@ -133,13 +137,20 @@ func load(ctx context.Context) (*tufupdater.Updater, Release, error) {
 	if err := repo.Refresh(); err != nil {
 		return nil, Release{}, fmt.Errorf("refreshing TUF metadata: %w", err)
 	}
-	info, err := repo.GetTargetInfo("release.json")
+	keys, err := ReleaseKeys()
 	if err != nil {
-		return nil, Release{}, fmt.Errorf("finding release.json: %w", err)
+		return nil, Release{}, err
 	}
-	_, raw, err := repo.DownloadTarget(info, "", "")
+	raw, err := fetchTarget(repo, ReleaseManifestTarget)
 	if err != nil {
-		return nil, Release{}, fmt.Errorf("downloading release.json: %w", err)
+		return nil, Release{}, err
+	}
+	signature, err := fetchTarget(repo, ReleaseSignatureTarget)
+	if err != nil {
+		return nil, Release{}, err
+	}
+	if err := VerifyRelease(keys, raw, signature); err != nil {
+		return nil, Release{}, err
 	}
 	var release Release
 	if err := json.Unmarshal(raw, &release); err != nil {
@@ -149,6 +160,18 @@ func load(ctx context.Context) (*tufupdater.Updater, Release, error) {
 		return nil, Release{}, fmt.Errorf("release.json has invalid version %q: %w", release.Version, err)
 	}
 	return repo, release, nil
+}
+
+func fetchTarget(repo *tufupdater.Updater, name string) ([]byte, error) {
+	info, err := repo.GetTargetInfo(name)
+	if err != nil {
+		return nil, fmt.Errorf("finding %s: %w", name, err)
+	}
+	_, raw, err := repo.DownloadTarget(info, "", "")
+	if err != nil {
+		return nil, fmt.Errorf("downloading %s: %w", name, err)
+	}
+	return raw, nil
 }
 
 // contextTransport gives go-tuf's HTTP fetcher the operation's cancellation and deadline.
