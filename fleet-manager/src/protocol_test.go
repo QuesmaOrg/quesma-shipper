@@ -663,4 +663,14 @@ func TestEnrollAndConfigAcceptPostQuantumRecipients(t *testing.T) {
 			}
 		})
 	}
+
+	// Deployment default allow_quesma_etl=true also collides with PQ recipients when org leaves allow_quesma_etl unset.
+	server.defaults.AllowQuesmaETL = true
+	w := httptest.NewRecorder()
+	if server.validateAdminConfig(w, manager, FleetConfig{
+		AgeRecipients:           []string{pq1.Recipient().String(), pq2.Recipient().String()},
+		IncludeInstallRecipient: false,
+	}) {
+		t.Fatal("expected PQ config to be rejected when deployment default allow_quesma_etl=true")
+	}
 }
