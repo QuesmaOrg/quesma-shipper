@@ -100,8 +100,13 @@ unset seed
 
 Run it a second time for an offline backup key: append its public key, store its seed offline
 instead of in GitHub, and skip `gh secret set`. Either listed key verifies, so a lost or leaked CI
-key is replaced by a release signed with the backup that drops the old line. The publish job
-refuses a seed whose public key is not listed, so CI cannot sign a release no build accepts.
+key is replaced by a release signed with the backup that drops the old line: put the backup seed
+into `RELEASE_MLDSA87_SEED_B64` for that release, then run the ceremony again for a new CI key. The
+publish job refuses a seed whose public key is not listed, and a signature the key file of the
+latest GitHub release (the last published one) rejects, so CI cannot sign a release that installed
+builds refuse. Rotate in two releases: add the new key, and drop the old one only in a later
+release. A machine still on a build older than the one that added the new key cannot update past
+the drop and needs a reinstall.
 
 The Worker below parses public TUF metadata for discovery, but it does **not** verify its signatures.
 A browser following its redirect is not a TUF client. Manual downloads therefore trust HTTPS, the

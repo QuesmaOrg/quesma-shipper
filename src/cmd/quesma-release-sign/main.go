@@ -23,7 +23,9 @@ const usage = `usage: quesma-release-sign <command>
   keygen      print a new base64 ML-DSA-87 seed
   pubkey      print the public key line for $` + seedEnv + `
   pin DIR     print DIR/release.json with the SHA-256 of every target in DIR added
-  sign        print the signature of release.json read from stdin, using $` + seedEnv
+  sign        print the signature of release.json read from stdin, using $` + seedEnv + `
+  verify KEYS SIG
+              fail unless a key in the file KEYS signed release.json read from stdin with SIG`
 
 func main() {
 	if err := run(os.Args[1:], os.Stdin, os.Stdout); err != nil {
@@ -88,6 +90,27 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		}
 		_, err = stdout.Write(signature)
 		return err
+	case cmd == "verify" && len(args) == 3:
+		text, err := os.ReadFile(args[1])
+		if err != nil {
+			return err
+		}
+		keys, err := common.ParseReleaseKeys(text)
+		if err != nil {
+			return fmt.Errorf("%s: %w", args[1], err)
+		}
+		signature, err := os.ReadFile(args[2])
+		if err != nil {
+			return err
+		}
+		manifest, err := io.ReadAll(stdin)
+		if err != nil {
+			return err
+		}
+		if err := common.VerifyRelease(keys, manifest, signature); err != nil {
+			return fmt.Errorf("keys in %s: %w", args[1], err)
+		}
+		return nil
 	}
 	return errors.New(usage)
 }
