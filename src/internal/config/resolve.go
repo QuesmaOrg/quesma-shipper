@@ -492,7 +492,7 @@ var classicInstallRecipient = func() age.Recipient {
 
 // checkEncryption validates recipients at resolve time, where a bad config falls back; at seal time it would abort every flush.
 func checkEncryption(eff *Effective) error {
-	rs := make([]age.Recipient, 0, len(eff.AdditionalRecipients)+1)
+	var rs []age.Recipient
 	if eff.IncludeInstallRecipient {
 		rs = append(rs, classicInstallRecipient)
 	}

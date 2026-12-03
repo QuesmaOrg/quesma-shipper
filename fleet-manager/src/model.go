@@ -272,7 +272,7 @@ func validateConfig(c FleetConfig) error {
 		return errors.New("configuration would leave installs with no encryption recipient")
 	}
 	seen := map[string]bool{}
-	effective := make([]age.Recipient, 0, len(c.AgeRecipients)+3)
+	var effective []age.Recipient
 	for _, recipient := range c.AgeRecipients {
 		if recipient == quesmaETLAgeRecipient {
 			return errors.New("the Quesma ETL recipient is managed by allow_quesma_etl")
