@@ -808,3 +808,19 @@ func TestOpenAndResealWithPostQuantumHybridKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestResealRejectsCrossingClassicAndPostQuantumFamilies(t *testing.T) {
+	a := newArchive(t)
+	pq, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.put(objectKey(installA, claude, "11aa"), manifest(installA, claude, "/a/classic.jsonl"), "x\n", t0)
+	a.wantResealSummary(a.run("reseal", "-to", pq.Recipient().String()), 1, 0, 0, 1)
+	if !strings.Contains(a.stderrStr, "incompatible recipients") {
+		t.Fatalf("stderr = %s", a.stderrStr)
+	}
+	if got := a.listPlain(); len(got) != 0 {
+		t.Fatalf("out tree %v, want empty", got)
+	}
+}

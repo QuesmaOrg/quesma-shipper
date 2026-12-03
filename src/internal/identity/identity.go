@@ -7,11 +7,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 	"uuid"
 
@@ -36,7 +34,7 @@ type Unit struct {
 
 	// Identity is the age identity, the user-held default recipient in a standalone install. An
 	// enterprise deployment adds org recipients and may withhold this one.
-	Identity age.Identity
+	Identity *age.X25519Identity
 
 	// NameKey keys the mirror-name HMAC, blinding object names rather than merely hashing them: a
 	// plaintext hash in a listable key is a confirmation oracle for anyone who can list the bucket.
@@ -57,29 +55,14 @@ type unitFile struct {
 }
 
 // Recipient returns the public recipient for this install's own identity.
-func (u *Unit) Recipient() age.Recipient {
-	rec, err := recipientOf(u.Identity)
-	if err != nil {
-		panic(err)
-	}
-	return rec
-}
-
-func recipientOf(id age.Identity) (age.Recipient, error) {
-	switch id := id.(type) {
-	case *age.X25519Identity:
-		return id.Recipient(), nil
-	case *age.HybridIdentity:
-		return id.Recipient(), nil
-	default:
-		return nil, fmt.Errorf("unsupported age identity type %T", id)
-	}
+func (u *Unit) Recipient() *age.X25519Recipient {
+	return u.Identity.Recipient()
 }
 
 // String redacts: the likeliest way a private key escapes is an incidental log line.
 func (u Unit) String() string {
 	return fmt.Sprintf("identity.Unit{install_id:%s, age_recipient:%s, name_key:REDACTED, age_identity:REDACTED}",
-		u.InstallID, fmt.Sprint(u.Recipient()))
+		u.InstallID, u.Identity.Recipient())
 }
 
 // Format routes every verb through String, so %v, %s and %#v all redact.
@@ -149,20 +132,9 @@ func Load(stateDir string) (*Unit, error) {
 	if err != nil {
 		return nil, fmt.Errorf("identity: install_id: %w", err)
 	}
-	if strings.ContainsAny(uf.AgeIdentity, "\r\n") {
-		return nil, errors.New("identity: age_identity must be a single line")
-	}
-	ids, err := age.ParseIdentities(strings.NewReader(uf.AgeIdentity + "\n"))
+	ageID, err := age.ParseX25519Identity(uf.AgeIdentity)
 	if err != nil {
 		return nil, fmt.Errorf("identity: age_identity: %w", err)
-	}
-	if len(ids) != 1 {
-		return nil, errors.New("identity: age_identity must contain exactly one identity")
-	}
-	ageID := ids[0]
-	rec, err := recipientOf(ageID)
-	if err != nil {
-		return nil, fmt.Errorf("identity: %w", err)
 	}
 	nameKey, err := hex.DecodeString(uf.NameKey)
 	if err != nil {
@@ -177,7 +149,7 @@ func Load(stateDir string) (*Unit, error) {
 	}
 	// A stored recipient that disagrees means the file was edited, and the naming and encryption
 	// halves may no longer belong together.
-	if got := fmt.Sprint(rec); uf.AgeRecipient != "" && uf.AgeRecipient != got {
+	if got := ageID.Recipient().String(); uf.AgeRecipient != "" && uf.AgeRecipient != got {
 		return nil, fmt.Errorf("identity: age_recipient does not match age_identity")
 	}
 
@@ -195,8 +167,8 @@ func save(path string, u *Unit) error {
 	uf := unitFile{
 		IdentitySchema: IdentitySchema,
 		InstallID:      u.InstallID.String(),
-		AgeIdentity:    fmt.Sprint(u.Identity),
-		AgeRecipient:   fmt.Sprint(u.Recipient()),
+		AgeIdentity:    u.Identity.String(),
+		AgeRecipient:   u.Identity.Recipient().String(),
 		NameKey:        hex.EncodeToString(u.NameKey),
 		CreatedAt:      u.CreatedAt.Format(time.RFC3339),
 	}

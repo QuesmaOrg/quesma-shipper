@@ -89,7 +89,10 @@ func TestWireStructsMatchSchemas(t *testing.T) {
 	now := time.Date(2026, 8, 26, 12, 0, 0, 0, time.UTC)
 	validateSchema(t, "enroll-request.schema.json", enrollRequest{Invite: "fmi2.acme.id.secret", InstallID: "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
 		DevicePublicKey: "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=", AgeRecipient: "age1cpx4grz9j4fkn36cfurggwcg4l0da5fyqadl8fwagtcwy55gt44qlclfa5"})
-	pqID, _ := age.GenerateHybridIdentity()
+	pqID, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
 	validateSchema(t, "enroll-request.schema.json", enrollRequest{Invite: "fmi2.acme.id.secret", InstallID: "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
 		DevicePublicKey: "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=", AgeRecipient: pqID.Recipient().String()})
 	validateSchema(t, "enroll-response.schema.json", enrollResponse{Organization: "acme"})
@@ -644,5 +647,20 @@ func TestEnrollAndConfigAcceptPostQuantumRecipients(t *testing.T) {
 	server.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/v1/enroll", bytes.NewReader(body)))
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("enroll with PQ recipient: %d %s", recorder.Code, recorder.Body.String())
+	}
+
+	// Mixing classic X25519 and post-quantum recipients is rejected upfront.
+	classic := testAgeRecipients(t, 1)[0]
+	for name, cfg := range map[string]FleetConfig{
+		"mixed age_recipients":      {AgeRecipients: []string{pq1.Recipient().String(), classic}, IncludeInstallRecipient: false},
+		"pq with install recipient": {AgeRecipients: []string{pq1.Recipient().String(), pq2.Recipient().String()}, IncludeInstallRecipient: true},
+		"pq with quesma etl":        {AgeRecipients: []string{pq1.Recipient().String(), pq2.Recipient().String()}, IncludeInstallRecipient: false, AllowQuesmaETL: ptr(true)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, _ := testManager(t)
+			if err := m.Init(context.Background(), cfg); err == nil {
+				t.Fatalf("expected mixed recipient config %q to be rejected", name)
+			}
+		})
 	}
 }

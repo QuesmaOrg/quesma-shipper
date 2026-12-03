@@ -113,7 +113,7 @@ func loginWithRunCheck(ctx context.Context, server, token string, managed bool, 
 	hostname, _ := os.Hostname()
 	req := controlplane.EnrollRequest{
 		InstallID:    unit.InstallID.String(),
-		AgeRecipient: fmt.Sprint(unit.Recipient()),
+		AgeRecipient: unit.Recipient().String(),
 		Hostname:     hostname,
 		Platform:     runtime.GOOS + "/" + runtime.GOARCH,
 	}

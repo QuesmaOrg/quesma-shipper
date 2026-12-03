@@ -47,7 +47,7 @@ func TestRecipientsForComposesInstallThenAdditional(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{fmt.Sprint(unit.Recipient()), org}
+	want := []string{unit.Recipient().String(), org}
 	gotS := recipientStrings(got)
 	if len(gotS) != 2 || gotS[0] != want[0] || gotS[1] != want[1] {
 		t.Errorf("recipients:\n got %v\nwant %v", gotS, want)

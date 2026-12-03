@@ -194,12 +194,15 @@ func recipientsFor(eff *config.Effective, unit *identity.Unit) ([]age.Recipient,
 	for _, s := range eff.AdditionalRecipients {
 		r, err := transforms.ParseRecipient(s)
 		if err != nil {
-			return nil, fmt.Errorf("encryption.additional_recipients: %q is not an age recipient: %w", s, err)
+			return nil, fmt.Errorf("encryption.additional_recipients: %w", err)
 		}
 		out = append(out, r)
 	}
 	if len(out) == 0 {
 		return nil, errors.New("the recipient set is empty: policy withheld the install recipient and no additional recipients are configured")
+	}
+	if err := transforms.ValidateRecipients(out); err != nil {
+		return nil, fmt.Errorf("encryption.additional_recipients: %w", err)
 	}
 	return out, nil
 }
@@ -473,7 +476,7 @@ func (r *Runtime) AuditLog() *auditlog.Log { return r.log }
 func (r *Runtime) Recipients() []string {
 	out := make([]string, 0, len(r.recipients))
 	for _, rec := range r.recipients {
-		out = append(out, fmt.Sprint(rec))
+		out = append(out, transforms.RecipientID(rec))
 	}
 	return out
 }

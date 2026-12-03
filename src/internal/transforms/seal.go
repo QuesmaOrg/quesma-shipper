@@ -111,7 +111,7 @@ func sealManifest(m Manifest, scrubbed Scrubbed, recipients []age.Recipient) (Ma
 	}
 	if len(m.Encryption.RecipientKeyIDs) == 0 {
 		for _, r := range recipients {
-			m.Encryption.RecipientKeyIDs = append(m.Encryption.RecipientKeyIDs, recipientID(r))
+			m.Encryption.RecipientKeyIDs = append(m.Encryption.RecipientKeyIDs, RecipientID(r))
 		}
 	}
 
@@ -356,8 +356,11 @@ func tarReader(r io.Reader, identities ...age.Identity) (*tar.Reader, func(), er
 	return tar.NewReader(zr), zr.Close, nil
 }
 
-// ParseRecipient parses a single public age recipient line (X25519 or post-quantum hybrid).
+// ParseRecipient parses one public age recipient line (X25519 or post-quantum hybrid).
 func ParseRecipient(s string) (age.Recipient, error) {
+	if strings.HasPrefix(s, "AGE-SECRET-KEY-") {
+		return nil, errors.New("private age identities are forbidden")
+	}
 	if strings.ContainsAny(s, "\r\n") {
 		return nil, errors.New("age recipient must be a single line")
 	}
@@ -371,7 +374,18 @@ func ParseRecipient(s string) (age.Recipient, error) {
 	return recs[0], nil
 }
 
-func recipientID(r age.Recipient) string {
+// ValidateRecipients checks that all recipients can encrypt a single object together
+// (for example, age forbids mixing classic X25519 and post-quantum hybrid recipients).
+func ValidateRecipients(recipients []age.Recipient) error {
+	if len(recipients) == 0 {
+		return errors.New("no age recipients")
+	}
+	_, err := age.Encrypt(io.Discard, recipients...)
+	return err
+}
+
+// RecipientID returns the public string encoding of r.
+func RecipientID(r age.Recipient) string {
 	if s, ok := r.(fmt.Stringer); ok {
 		return s.String()
 	}

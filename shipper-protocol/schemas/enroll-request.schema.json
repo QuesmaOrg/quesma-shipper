@@ -53,8 +53,10 @@
       "pattern": "^[A-Za-z0-9+/]{43}=$"
     },
     "age_recipient": {
-      "type": "string",
-      "pattern": "^age1(?:[02-9ac-hj-np-z]{58}|pq1[02-9ac-hj-np-z]+)$"
+      "oneOf": [
+        { "type": "string", "pattern": "^age1[02-9ac-hj-np-z]{58}$" },
+        { "type": "string", "minLength": 1959, "maxLength": 1959, "pattern": "^age1pq1[02-9ac-hj-np-z]+$" }
+      ]
     }
   }
 }

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -133,7 +132,7 @@ func TestReenrollmentRetainsOldStateAndRetriesExactRequest(t *testing.T) {
 		t.Fatal("retry changed single-use request")
 	}
 	unit, _ := identity.Load(paths.StateDir)
-	if unit.InstallID == oldUnit.InstallID || fmt.Sprint(unit.Recipient()) == fmt.Sprint(oldUnit.Recipient()) {
+	if unit.InstallID == oldUnit.InstallID || unit.Recipient().String() == oldUnit.Recipient().String() {
 		t.Fatal("replacement reused identity")
 	}
 	if err := EnrollmentRevocation(paths.StateDir); err != nil {

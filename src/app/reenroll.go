@@ -43,7 +43,7 @@ func reenroll(ctx context.Context, stateDir, server, token string, old *controlp
 	hostname, _ := os.Hostname()
 	enroll := func() (*controlplane.EnrollResponse, string, []byte, error) {
 		return controlplane.EnrollInteractive(ctx, pending, server, token, controlplane.EnrollRequest{
-			InstallID: unit.InstallID.String(), AgeRecipient: fmt.Sprint(unit.Recipient()), Hostname: hostname, Platform: runtime.GOOS + "/" + runtime.GOARCH,
+			InstallID: unit.InstallID.String(), AgeRecipient: unit.Recipient().String(), Hostname: hostname, Platform: runtime.GOOS + "/" + runtime.GOARCH,
 		})
 	}
 	resp, endpoint, priv, err := enroll()

@@ -2,7 +2,6 @@ package identity_test
 
 import (
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
 	"github.com/QuesmaOrg/quesma-shipper/internal/identity"
 )
 
@@ -29,7 +27,7 @@ func TestMintThenLoadRoundTrip(t *testing.T) {
 	if loaded.InstallID != minted.InstallID {
 		t.Errorf("install_id: got %s want %s", loaded.InstallID, minted.InstallID)
 	}
-	if fmt.Sprint(loaded.Identity) != fmt.Sprint(minted.Identity) {
+	if loaded.Identity.String() != minted.Identity.String() {
 		t.Error("age identity did not survive the round trip")
 	}
 	if string(loaded.NameKey) != string(minted.NameKey) {
@@ -156,7 +154,7 @@ func TestLoadRejectsMismatchedRecipient(t *testing.T) {
 		t.Fatal(err)
 	}
 	swapped := strings.Replace(string(raw),
-		fmt.Sprint(mine.Recipient()), fmt.Sprint(stranger.Recipient()), 1)
+		mine.Recipient().String(), stranger.Recipient().String(), 1)
 	if swapped == string(raw) {
 		t.Fatal("test could not swap the recipient; file shape changed")
 	}
@@ -177,7 +175,7 @@ func TestUnitRedactsWhenFormatted(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	secret := fmt.Sprint(u.Identity)
+	secret := u.Identity.String()
 	for _, rendered := range []string{
 		fmt.Sprintf("%v", *u),
 		fmt.Sprintf("%s", *u),
@@ -213,44 +211,7 @@ func TestMintIsUniquePerInstall(t *testing.T) {
 	if string(a.NameKey) == string(b.NameKey) {
 		t.Error("two installs share a name_key")
 	}
-	if fmt.Sprint(a.Identity) == fmt.Sprint(b.Identity) {
+	if a.Identity.String() == b.Identity.String() {
 		t.Error("two installs share an age identity")
-	}
-}
-
-func TestLoadAcceptsHybridIdentity(t *testing.T) {
-	dir := t.TempDir()
-	minted, err := identity.Mint(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hybrid, err := age.GenerateHybridIdentity()
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, identity.FileName)
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatal(err)
-	}
-	doc["age_identity"] = hybrid.String()
-	doc["age_recipient"] = hybrid.Recipient().String()
-	updated, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, updated, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	loaded, err := identity.Load(dir)
-	if err != nil {
-		t.Fatalf("load hybrid identity: %v", err)
-	}
-	if loaded.InstallID != minted.InstallID || fmt.Sprint(loaded.Recipient()) != hybrid.Recipient().String() {
-		t.Fatalf("loaded recipient = %s, want %s", fmt.Sprint(loaded.Recipient()), hybrid.Recipient().String())
 	}
 }
