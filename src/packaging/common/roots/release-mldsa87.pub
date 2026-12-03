@@ -1,0 +1,2 @@
+# ML-DSA-87 public keys trusted to sign release.json, one base64 key per line.
+# Generate with `go run ./cmd/quesma-release-sign keygen` (see RELEASE_DOWNLOADS.md).

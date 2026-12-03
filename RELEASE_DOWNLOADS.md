@@ -28,8 +28,9 @@ https://updates.quesma.dev/metadata/<version>.targets.json
 https://updates.quesma.dev/targets/<sha256>.<target-name>
 ```
 
-`release.json` is itself a TUF target. It records the release version and maps platform identifiers
-such as `linux/amd64` to target names. Consumers should use that manifest instead of assuming that a
+`release.json` is itself a TUF target. It records the release version, maps platform identifiers
+such as `linux/amd64` to target names, and pins each target's SHA-256 under `sha256`. The TUF target
+`release.json.mldsa87` is its ML-DSA-87 signature (see [Trust boundary](#trust-boundary)). Consumers should use that manifest instead of assuming that a
 binary's logical name never changes.
 
 The hash-addressed target URLs are immutable but not stable aliases: a new artifact has a new hash
@@ -79,6 +80,33 @@ caches pointing at an older release.
 
 The installed updater verifies the TUF signatures, expiry, rollback protection, target length, and
 target hash against the root embedded in the binary. That remains the authenticated update path.
+
+2026-12-03: the TUF root and roles use RSA keys, which this release line assumes may be forged. The
+updater therefore also requires `release.json.mldsa87`, an ML-DSA-87 signature (FIPS 204, context
+`quesma-shipper release.json v1`) over the exact `release.json` bytes by a key listed in
+`src/packaging/common/roots/release-mldsa87.pub`, and refuses a downloaded target whose SHA-256
+differs from the one `release.json` pins. A forged TUF chain can then withhold or replay a release
+but not install one. Builds from before this change, and the hash-pinned Linux bootstrap, verify
+TUF only until they update.
+
+Key ceremony, run once per key from `src/`; the seed never touches disk:
+
+```sh
+seed=$(go run ./cmd/quesma-release-sign keygen)
+RELEASE_MLDSA87_SEED_B64=$seed go run ./cmd/quesma-release-sign pubkey >> packaging/common/roots/release-mldsa87.pub
+printf '%s' "$seed" | gh secret set RELEASE_MLDSA87_SEED_B64 --env tuf-publishing-testing
+unset seed
+```
+
+Run it a second time for an offline backup key: append its public key, store its seed offline
+instead of in GitHub, and skip `gh secret set`. Either listed key verifies, so a lost or leaked CI
+key is replaced by a release signed with the backup that drops the old line: put the backup seed
+into `RELEASE_MLDSA87_SEED_B64` for that release, then run the ceremony again for a new CI key. The
+publish job refuses a seed whose public key is not listed, and a signature the key file of the
+latest GitHub release (the last published one) rejects, so CI cannot sign a release that installed
+builds refuse. Rotate in two releases: add the new key, and drop the old one only in a later
+release. A machine still on a build older than the one that added the new key cannot update past
+the drop and needs a reinstall.
 
 The Worker below parses public TUF metadata for discovery, but it does **not** verify its signatures.
 A browser following its redirect is not a TUF client. Manual downloads therefore trust HTTPS, the
