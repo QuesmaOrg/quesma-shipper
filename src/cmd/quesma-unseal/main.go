@@ -105,9 +105,9 @@ func runCommand(cmd string, args []string, stdout, stderr io.Writer) int {
 	var resealTo []string
 	if reseal {
 		flags.Func("to", "age recipient to add to every object not sealed to it (repeatable)", func(v string) error {
-			r, err := age.ParseX25519Recipient(v)
+			r, err := transforms.ParseRecipient(v)
 			if err == nil {
-				resealTo = append(resealTo, r.String())
+				resealTo = append(resealTo, fmt.Sprint(r))
 			}
 			return err
 		})
@@ -491,7 +491,7 @@ func (u *unsealer) reseal(o object) (bool, error) {
 	}
 	recipients := make([]age.Recipient, len(ids))
 	for i, id := range ids {
-		if recipients[i], err = age.ParseX25519Recipient(id); err != nil {
+		if recipients[i], err = transforms.ParseRecipient(id); err != nil {
 			return false, fmt.Errorf("manifest recipient %q: %w", id, err)
 		}
 	}

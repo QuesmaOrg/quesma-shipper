@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	cloud.google.com/go/storage v1.71.0
-	filippo.io/age v1.3.2
+	filippo.io/age v1.4.0
 	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.0
 	github.com/Azure/azure-sdk-for-go/sdk/azidentity v1.15.0
 	github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/storage/armstorage v1.8.1

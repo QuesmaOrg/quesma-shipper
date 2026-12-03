@@ -47,7 +47,7 @@ func TestRecipientsForComposesInstallThenAdditional(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{unit.Recipient().String(), org}
+	want := []string{fmt.Sprint(unit.Recipient()), org}
 	gotS := recipientStrings(got)
 	if len(gotS) != 2 || gotS[0] != want[0] || gotS[1] != want[1] {
 		t.Errorf("recipients:\n got %v\nwant %v", gotS, want)
@@ -85,5 +85,24 @@ func TestRecipientsForRefusesAnUnparseableRecipient(t *testing.T) {
 	if _, err := recipientsFor(eff, testUnit(t)); err == nil {
 		t.Error("an Effective built by hand with a bad recipient must be refused, " +
 			"not sealed to fewer readers than configured")
+	}
+}
+
+func TestRecipientsForAcceptsHybridPostQuantumRecipient(t *testing.T) {
+	id, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pq := id.Recipient().String()
+	got, err := recipientsFor(&config.Effective{
+		IncludeInstallRecipient: false,
+		AdditionalRecipients:    []string{pq},
+	}, testUnit(t))
+	if err != nil {
+		t.Fatalf("hybrid recipient refused: %v", err)
+	}
+	rt := &Runtime{recipients: got}
+	if recs := rt.Recipients(); len(recs) != 1 || recs[0] != pq {
+		t.Fatalf("Runtime.Recipients() = %v, want [%s]", recs, pq)
 	}
 }

@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"filippo.io/age"
 	"github.com/QuesmaOrg/quesma-shipper/internal/sources"
 	"github.com/QuesmaOrg/quesma-shipper/internal/transforms"
 	"github.com/QuesmaOrg/quesma-shipper/internal/transforms/packs"
@@ -484,8 +483,8 @@ func checkRulePacks(eff *Effective) error {
 // checkEncryption validates recipients at resolve time, where a bad config falls back; at seal time it would abort every flush.
 func checkEncryption(eff *Effective) error {
 	for _, r := range eff.AdditionalRecipients {
-		if _, err := age.ParseX25519Recipient(r); err != nil {
-			return eff.reject("encryption.additional_recipients", "%q is not an age X25519 recipient: %v", r, err)
+		if _, err := transforms.ParseRecipient(r); err != nil {
+			return eff.reject("encryption.additional_recipients", "%q is not an age recipient: %v", r, err)
 		}
 	}
 	if !eff.IncludeInstallRecipient && len(eff.AdditionalRecipients) == 0 {

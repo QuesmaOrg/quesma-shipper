@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"filippo.io/age"
@@ -353,6 +354,21 @@ func tarReader(r io.Reader, identities ...age.Identity) (*tar.Reader, func(), er
 		return nil, nil, fmt.Errorf("zstd reader: %w", err)
 	}
 	return tar.NewReader(zr), zr.Close, nil
+}
+
+// ParseRecipient parses a single public age recipient line (X25519 or post-quantum hybrid).
+func ParseRecipient(s string) (age.Recipient, error) {
+	if strings.ContainsAny(s, "\r\n") {
+		return nil, errors.New("age recipient must be a single line")
+	}
+	recs, err := age.ParseRecipients(strings.NewReader(s + "\n"))
+	if err != nil {
+		return nil, err
+	}
+	if len(recs) != 1 {
+		return nil, errors.New("expected exactly one age recipient")
+	}
+	return recs[0], nil
 }
 
 func recipientID(r age.Recipient) string {

@@ -142,7 +142,7 @@ func TestManagedEnrollmentRotatesGrantAndReplaysSavedReplacement(t *testing.T) {
 					t.Fatal(err)
 				}
 				_, _, _, err = controlplane.ManagedEnrollmentAttempt(stateDir, srv.URL, controlplane.EnrollRequest{
-					InstallID: unit.InstallID.String(), AgeRecipient: unit.Recipient().String(), Grant: oldGrant, Hostname: "original-host",
+					InstallID: unit.InstallID.String(), AgeRecipient: fmt.Sprint(unit.Recipient()), Grant: oldGrant, Hostname: "original-host",
 				})
 				if err != nil {
 					t.Fatal(err)

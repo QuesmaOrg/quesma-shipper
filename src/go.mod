@@ -3,7 +3,7 @@ module github.com/QuesmaOrg/quesma-shipper
 go 1.27.4
 
 require (
-	filippo.io/age v1.3.2
+	filippo.io/age v1.4.0
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/QuesmaOrg/quesma-shipper/shipper-protocol v0.0.0
 	github.com/Shopify/toxiproxy/v2 v2.13.0

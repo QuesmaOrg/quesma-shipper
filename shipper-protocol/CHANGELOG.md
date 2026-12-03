@@ -8,6 +8,10 @@ versioning. Wire versions (`/v1/`, `/v2/`) are immutable and are not tracked by 
 
 ### Changed
 
+- Accept both X25519 (`age1…`) and post-quantum hybrid (`age1pq1…`) public age recipients in the
+  `/v1/enroll` request and served config document schemas. Strictly additive; all existing schemas
+  and golden fixtures remain valid.
+
 - State that the "no writer lease" safety argument holds for the bucket's noncurrent-version
   retention, seven days under the Fleet Manager templates: a concurrent writer's overwrite can be
   recovered from the earlier version within that window only. No wire, schema or fixture bytes

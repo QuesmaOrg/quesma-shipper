@@ -17,7 +17,6 @@ import (
 	"sync"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"gopkg.in/yaml.v3"
 )
@@ -138,8 +137,8 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 	if parsedID.String() != strings.ToLower(req.InstallID) {
 		req.InstallID = parsedID.String()
 	}
-	if _, err := age.ParseX25519Recipient(req.AgeRecipient); err != nil {
-		http.Error(w, "age_recipient does not parse as an age X25519 recipient", http.StatusBadRequest)
+	if _, err := parseRecipient(req.AgeRecipient); err != nil {
+		http.Error(w, "age_recipient does not parse as an age recipient", http.StatusBadRequest)
 		return
 	}
 	pub, err := base64.StdEncoding.DecodeString(req.DevicePublicKey)

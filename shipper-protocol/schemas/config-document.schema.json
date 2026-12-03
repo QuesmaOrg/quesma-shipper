@@ -51,7 +51,7 @@
       "properties": {
         "additional_recipients": {
           "type": "array",
-          "items": { "type": "string", "pattern": "^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$" }
+          "items": { "type": "string", "pattern": "^age1(?:[02-9ac-hj-np-z]{58}|pq1[02-9ac-hj-np-z]+)$" }
         },
         "include_install_recipient": { "type": "boolean" }
       },

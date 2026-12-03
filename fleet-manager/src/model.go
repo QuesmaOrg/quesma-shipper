@@ -310,17 +310,25 @@ func validateRecipient(recipient string) error {
 	if recipient == quesmaETLAgeRecipient {
 		return errors.New("the Quesma ETL recipient is managed by allow_quesma_etl")
 	}
+	_, err := parseRecipient(recipient)
+	return err
+}
+
+func parseRecipient(recipient string) (age.Recipient, error) {
 	if strings.HasPrefix(recipient, "AGE-SECRET-KEY-") {
-		return errors.New("private age identities are forbidden")
+		return nil, errors.New("private age identities are forbidden")
+	}
+	if strings.ContainsAny(recipient, "\r\n") {
+		return nil, errors.New("each age recipient entry must be a single line")
 	}
 	parsed, err := age.ParseRecipients(strings.NewReader(recipient + "\n"))
 	if err != nil {
-		return fmt.Errorf("invalid public age recipient: %w", err)
+		return nil, fmt.Errorf("invalid public age recipient: %w", err)
 	}
 	if len(parsed) != 1 {
-		return errors.New("each age recipient entry must contain exactly one public recipient")
+		return nil, errors.New("each age recipient entry must contain exactly one public recipient")
 	}
-	return nil
+	return parsed[0], nil
 }
 
 func validateDisplayName(name string) error { return validateHumanName("display name", name) }

@@ -89,6 +89,9 @@ func TestWireStructsMatchSchemas(t *testing.T) {
 	now := time.Date(2026, 8, 26, 12, 0, 0, 0, time.UTC)
 	validateSchema(t, "enroll-request.schema.json", enrollRequest{Invite: "fmi2.acme.id.secret", InstallID: "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
 		DevicePublicKey: "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=", AgeRecipient: "age1cpx4grz9j4fkn36cfurggwcg4l0da5fyqadl8fwagtcwy55gt44qlclfa5"})
+	pqID, _ := age.GenerateHybridIdentity()
+	validateSchema(t, "enroll-request.schema.json", enrollRequest{Invite: "fmi2.acme.id.secret", InstallID: "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+		DevicePublicKey: "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=", AgeRecipient: pqID.Recipient().String()})
 	validateSchema(t, "enroll-response.schema.json", enrollResponse{Organization: "acme"})
 	validateSchema(t, "config-request.schema.json", configRequest{AgentVersion: "test", ConfigVersions: []int{1}})
 	validateSchema(t, "config-request.schema.json", configRequest{AgentVersion: "test", ConfigVersions: []int{1}, Catalog: catalogJSON(t, testCatalog())})
@@ -608,5 +611,38 @@ func TestTicketOriginAdmitsHTTPSAndLoopbackHTTPOnly(t *testing.T) {
 		if !tc.ok && err == nil {
 			t.Errorf("%s: accepted", tc.url)
 		}
+	}
+}
+
+func TestEnrollAndConfigAcceptPostQuantumRecipients(t *testing.T) {
+	manager, _ := testManager(t)
+	pq1, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pq2, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Init(context.Background(), FleetConfig{
+		AgeRecipients:           []string{pq1.Recipient().String(), pq2.Recipient().String()},
+		IncludeInstallRecipient: false,
+	}); err != nil {
+		t.Fatalf("init with PQ recipients: %v", err)
+	}
+	public, _, _ := ed25519.GenerateKey(rand.Reader)
+	token, _ := manager.CreateGrant(context.Background(), manager.time().Add(time.Hour))
+	req := enrollRequest{
+		Grant:           token,
+		InstallID:       uuid.NewString(),
+		DevicePublicKey: base64.StdEncoding.EncodeToString(public),
+		AgeRecipient:    pq1.Recipient().String(),
+	}
+	body, _ := json.Marshal(req)
+	server, _ := NewServer(manager, fakeSigner{}, nil)
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/v1/enroll", bytes.NewReader(body)))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("enroll with PQ recipient: %d %s", recorder.Code, recorder.Body.String())
 	}
 }
