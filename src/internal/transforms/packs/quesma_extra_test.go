@@ -119,7 +119,9 @@ func TestQuesmaExtraAdversarial(t *testing.T) {
 		},
 		"age-secret-key": {
 			tok("AGE-SECRET-KEY-1" + bech(58)),
+			tok("AGE-SECRET-KEY-PQ-1" + bech(58)),
 			not("AGE-SECRET-KEY-1" + bech(57)),
+			not("AGE-SECRET-KEY-PQ-1" + bech(57)),
 			not("age-secret-key-1" + strings.ToLower(bech(58))),
 		},
 		"sentry-token": {

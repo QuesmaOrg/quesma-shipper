@@ -481,16 +481,34 @@ func checkRulePacks(eff *Effective) error {
 	return nil
 }
 
+// classicInstallRecipient is a fixed X25519 recipient used only to check compatibility with the install's own X25519 key type.
+var classicInstallRecipient = func() age.Recipient {
+	rec, err := age.ParseX25519Recipient("age1cpx4grz9j4fkn36cfurggwcg4l0da5fyqadl8fwagtcwy55gt44qlclfa5")
+	if err != nil {
+		panic(err)
+	}
+	return rec
+}()
+
 // checkEncryption validates recipients at resolve time, where a bad config falls back; at seal time it would abort every flush.
 func checkEncryption(eff *Effective) error {
+	var rs []age.Recipient
+	if eff.IncludeInstallRecipient {
+		rs = append(rs, classicInstallRecipient)
+	}
 	for _, r := range eff.AdditionalRecipients {
-		if _, err := age.ParseX25519Recipient(r); err != nil {
-			return eff.reject("encryption.additional_recipients", "%q is not an age X25519 recipient: %v", r, err)
+		rec, err := transforms.ParseRecipient(r)
+		if err != nil {
+			return eff.reject("encryption.additional_recipients", "invalid age recipient: %v", err)
 		}
+		rs = append(rs, rec)
 	}
 	if !eff.IncludeInstallRecipient && len(eff.AdditionalRecipients) == 0 {
 		return eff.reject("encryption.include_install_recipient",
 			"withholding the install recipient with no additional_recipients would seal objects no key can open")
+	}
+	if err := transforms.ValidateRecipients(rs); err != nil {
+		return eff.reject("encryption.additional_recipients", "%v", err)
 	}
 	return nil
 }
