@@ -481,13 +481,13 @@ func checkRulePacks(eff *Effective) error {
 	return nil
 }
 
-// classicInstallRecipient represents the install's own X25519 key type when checking recipient compatibility.
+// classicInstallRecipient is a fixed X25519 recipient used only to check compatibility with the install's own X25519 key type.
 var classicInstallRecipient = func() age.Recipient {
-	id, err := age.GenerateX25519Identity()
+	rec, err := age.ParseX25519Recipient("age1cpx4grz9j4fkn36cfurggwcg4l0da5fyqadl8fwagtcwy55gt44qlclfa5")
 	if err != nil {
 		panic(err)
 	}
-	return id.Recipient()
+	return rec
 }()
 
 // checkEncryption validates recipients at resolve time, where a bad config falls back; at seal time it would abort every flush.

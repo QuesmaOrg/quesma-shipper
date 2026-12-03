@@ -330,13 +330,13 @@ func validateConfig(c FleetConfig) error {
 	return nil
 }
 
-// classicInstallRecipient represents an install's own X25519 key type when checking compatibility.
+// classicInstallRecipient is a fixed X25519 recipient used only to check compatibility with an install's own X25519 key type.
 var classicInstallRecipient = func() age.Recipient {
-	id, err := age.GenerateX25519Identity()
+	rec, err := age.ParseX25519Recipient(quesmaETLAgeRecipient)
 	if err != nil {
 		panic(err)
 	}
-	return id.Recipient()
+	return rec
 }()
 
 func parseRecipient(recipient string) (age.Recipient, error) {

@@ -288,6 +288,11 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request, rec Instal
 	}
 	s.collectionErrors.Delete(rec.Organization)
 	cfg = s.defaults.resolve(cfg)
+	if err := validateConfig(cfg); err != nil {
+		s.logCollectionError(rec.Organization, err.Error())
+		http.Error(w, "config unavailable", http.StatusInternalServerError)
+		return
+	}
 	collection, rendered := collectionForBuild(cfg.Collection, catalog)
 	s.logServedNotes(rec, append(notes, rendered...))
 	cfg.Collection = collection

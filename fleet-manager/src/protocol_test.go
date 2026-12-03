@@ -633,7 +633,7 @@ func TestEnrollAndConfigAcceptPostQuantumRecipients(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("init with PQ recipients: %v", err)
 	}
-	public, _, _ := ed25519.GenerateKey(rand.Reader)
+	public, priv, _ := ed25519.GenerateKey(rand.Reader)
 	token, _ := manager.CreateGrant(context.Background(), manager.time().Add(time.Hour))
 	req := enrollRequest{
 		Grant:           token,
@@ -664,7 +664,7 @@ func TestEnrollAndConfigAcceptPostQuantumRecipients(t *testing.T) {
 		})
 	}
 
-	// Deployment default allow_quesma_etl=true also collides with PQ recipients when org leaves allow_quesma_etl unset.
+	// Deployment default allow_quesma_etl=true also collides with PQ recipients on write and read.
 	server.defaults.AllowQuesmaETL = true
 	w := httptest.NewRecorder()
 	if server.validateAdminConfig(w, manager, FleetConfig{
@@ -672,5 +672,10 @@ func TestEnrollAndConfigAcceptPostQuantumRecipients(t *testing.T) {
 		IncludeInstallRecipient: false,
 	}) {
 		t.Fatal("expected PQ config to be rejected when deployment default allow_quesma_etl=true")
+	}
+	w = httptest.NewRecorder()
+	server.Handler().ServeHTTP(w, signedRequest(http.MethodPost, "/v1/config", []byte(`{"agent_version":"test","config_versions":[1]}`), req.InstallID, priv, ""))
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("read path with mixed default ETL recipient = %d, want 500: %s", w.Code, w.Body.String())
 	}
 }
