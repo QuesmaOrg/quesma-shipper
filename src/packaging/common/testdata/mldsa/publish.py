@@ -46,6 +46,8 @@ def publish(directory, platform, signers, old_root, rsa, fault_role=None, fault=
         write(f"{version}.root.json", root, *keys)
 
     binary = "quesma-shipper-" + platform.replace("/", "-")
+    if platform.startswith("windows/"):
+        binary += ".exe"
     release = {"version": "1.0.1", "published_at": "2026-01-01T00:00:00Z", "targets": {platform: binary}}
     files = {"release.json": json.dumps(release).encode(), binary: b"staging platform artifact"}
     targets = Targets(expires=expires)
@@ -54,6 +56,7 @@ def publish(directory, platform, signers, old_root, rsa, fault_role=None, fault=
         targets.targets[name] = target
         (target_dir / f"{target.hashes['sha256']}.{name}").write_bytes(data)
 
+    # Hash each final child so even the negative cases reach signature verification.
     targets_meta = write("1.targets.json", targets, signers["targets"])
     snapshot = Snapshot(expires=expires, meta={"targets.json": targets_meta})
     snapshot_meta = write("1.snapshot.json", snapshot, signers["snapshot"])
