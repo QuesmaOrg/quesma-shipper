@@ -96,6 +96,13 @@ doctor: ## Check the tools this repository's targets need
 test: ## Run the unit suite
 	cd $(MODULE) && go test $(PKG)
 
+.PHONY: test-mldsa
+test-mldsa: ## Verify a disposable Python-signed TUF repository with the shipper updater
+	@set -e; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	python3 -m venv "$$tmp"; \
+	"$$tmp/bin/python" -m pip install -r $(MODULE)/packaging/common/testdata/mldsa/requirements.txt; \
+	cd $(MODULE) && PATH="$$tmp/bin:$$PATH" go test -tags tufstaging -run '^TestMLDSAStaging$$' -count=1 -v ./packaging/common
+
 .PHONY: race
 race: ## Run the unit suite under the race detector
 	cd $(MODULE) && go test -race $(PKG)

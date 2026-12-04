@@ -34,6 +34,7 @@ jobs:
           go-version-file: src/go.mod
           cache-dependency-path: src/go.sum
       - run: make check
+      - run: make test-mldsa
       - run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - run: make tidy
       - run: make build
