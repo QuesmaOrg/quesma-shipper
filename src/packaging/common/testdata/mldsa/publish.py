@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from securesystemslib.signer import CryptoSigner
-from tuf.api.metadata import MetaFile, Metadata, Root, Snapshot, TargetFile, Targets, Timestamp
+from tuf.api.metadata import DelegatedRole, Delegations, MetaFile, Metadata, Root, Snapshot, TargetFile, Targets, Timestamp
 
 
 def publish(directory, platform, signers, old_root, rsa, fault_role=None, fault=None):
@@ -58,9 +58,19 @@ def publish(directory, platform, signers, old_root, rsa, fault_role=None, fault=
         targets.targets[name] = target
         (target_dir / f"{target.hashes['sha256']}.{name}").write_bytes(data)
 
+    snapshot_files = {}
+    if fault in ("delegated-manifest", "delegated-artifact"):
+        name = "release.json" if fault == "delegated-manifest" else binary
+        del targets.targets[name]
+        key = rsa.public_key
+        role = DelegatedRole("packages", [key.keyid], 1, terminating=True, paths=[name])
+        targets.delegations = Delegations({key.keyid: key}, roles={role.name: role})
+        # A request for this child would fail with HTTP 404, distinct from a top-level lookup miss.
+        snapshot_files["packages.json"] = MetaFile(version=1)
+
     # Hash each final child so even the negative cases reach signature verification.
-    targets_meta = write("1.targets.json", targets, signers["targets"])
-    snapshot = Snapshot(expires=expires, meta={"targets.json": targets_meta})
+    snapshot_files["targets.json"] = write("1.targets.json", targets, signers["targets"])
+    snapshot = Snapshot(expires=expires, meta=snapshot_files)
     snapshot_meta = write("1.snapshot.json", snapshot, signers["snapshot"])
     write("timestamp.json", Timestamp(expires=expires, snapshot_meta=snapshot_meta), signers["timestamp"])
 
@@ -77,6 +87,9 @@ def main():
             publish(directory / f"{role}-{fault}", platform, keys, old_root, rsa, role, fault)
     for fault in ("without-previous", "without-incoming"):
         publish(directory / f"root-{fault}", platform, keys, old_root, rsa, "root", fault)
+
+    for fault in ("delegated-manifest", "delegated-artifact"):
+        publish(directory / fault, platform, keys, old_root, rsa, fault=fault)
 
     # Existing releases trust one offline RSA key and one online key shared by all three roles.
     legacy = dict.fromkeys(roles, rsa)

@@ -57,6 +57,22 @@ func TestMLDSAStaging(t *testing.T) {
 		return
 	}
 
+	for _, tc := range []struct{ fixture, targetPrefix string }{
+		{"delegated-manifest", "release.json"},
+		{"delegated-artifact", "quesma-shipper-"},
+	} {
+		t.Run(tc.fixture, func(t *testing.T) {
+			useStagingRepository(t, filepath.Join(dir, tc.fixture))
+			_, err := Update(t.Context(), Options{Current: "1.0.0"}, BinaryTarget, func([]byte, string) error {
+				t.Fatal("delegated target reached the installer")
+				return nil
+			})
+			if err == nil || !strings.HasPrefix(err.Error(), "finding "+tc.targetPrefix) || !strings.HasSuffix(err.Error(), " not found") {
+				t.Fatalf("expected a top-level target lookup miss, got %v", err)
+			}
+		})
+	}
+
 	for _, role := range []string{"root", "targets", "snapshot", "timestamp"} {
 		faults := []string{"missing", "invalid", "rsa-only", "allow-rsa"}
 		if role == "root" {
@@ -89,7 +105,13 @@ func TestMLDSAStaging(t *testing.T) {
 // Redirect only the ephemeral test process to a repository signed with disposable keys.
 func useStagingRepository(t *testing.T, dir string) {
 	t.Helper()
-	server := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	files := http.FileServer(http.Dir(dir))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/metadata/1.packages.json" {
+			t.Errorf("unexpected delegated metadata request: %s", r.URL.Path)
+		}
+		files.ServeHTTP(w, r)
+	}))
 	t.Cleanup(server.Close)
 	oldTransport := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = oldTransport })

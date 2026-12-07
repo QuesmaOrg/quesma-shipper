@@ -124,6 +124,9 @@ func load(ctx context.Context) (*tufupdater.Updater, Release, error) {
 	if err := repo.RefreshContext(ctx); err != nil {
 		return nil, Release{}, fmt.Errorf("refreshing TUF metadata: %w", err)
 	}
+	if err := checkRootPolicy(repo.GetTrustedMetadataSet().Root); err != nil {
+		return nil, Release{}, fmt.Errorf("checking refreshed TUF root: %w", err)
+	}
 	info, err := repo.GetTargetInfoContext(ctx, "release.json")
 	if err != nil {
 		return nil, Release{}, fmt.Errorf("finding release.json: %w", err)

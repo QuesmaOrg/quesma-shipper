@@ -24,6 +24,8 @@ func configureChannel(cfg *config.UpdaterConfig) error {
 	if err := requireMLDSARoles(cfg.LocalTrustedRoot); err != nil {
 		return err
 	}
+	// Release manifests and artifacts must be listed directly in the top-level targets metadata.
+	cfg.MaxDelegations = 0
 	cfg.Fetcher = rootPolicyFetcher{fetcher.NewDefaultFetcher(), cfg.RemoteMetadataURL + "/"}
 	return nil
 }
@@ -58,6 +60,10 @@ func requireMLDSARoles(raw []byte) error {
 	if err != nil {
 		return err
 	}
+	return checkRootPolicy(root)
+}
+
+func checkRootPolicy(root *metadata.Metadata[metadata.RootType]) error {
 	for _, name := range []string{metadata.ROOT, metadata.TARGETS, metadata.SNAPSHOT, metadata.TIMESTAMP} {
 		role := root.Signed.Roles[name]
 		if role == nil || role.Threshold < 1 || role.Threshold > len(role.KeyIDs) {

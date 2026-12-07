@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  shipper-check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -34,10 +34,32 @@ jobs:
           go-version-file: src/go.mod
           cache-dependency-path: src/go.sum
       - run: make check
-      - run: make test-mldsa
       - run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - run: make tidy
       - run: make build
+
+  mldsa-staging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: src/go.mod
+          cache: false
+      - run: make test-mldsa
+
+  # Branch protection requires "check" to cover both independent jobs.
+  check:
+    if: always()
+    needs: [shipper-check, mldsa-staging]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require shipper and staging checks
+        env:
+          SHIPPER_RESULT: ${{ needs.shipper-check.result }}
+          STAGING_RESULT: ${{ needs.mldsa-staging.result }}
+        run: test "$SHIPPER_RESULT" = success && test "$STAGING_RESULT" = success
 
   perf-smoke:
     runs-on: ubuntu-latest

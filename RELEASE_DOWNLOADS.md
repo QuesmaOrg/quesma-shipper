@@ -41,8 +41,9 @@ permanent link in the README.
 The `tufpqc` Go build tag embeds `src/packaging/common/roots/pqc.root.json` and fixes the
 updater's repository to `https://updates.quesma.dev/pqc/`. The bridge requires ML-DSA keys for
 root, targets, snapshot and timestamp in its embedded root and every rotation. Go TUF verifies
-the configured signature thresholds and the hashes of both `release.json` and the platform
-artifact. A failed check stops the update. Ordinary builds continue to use the current RSA channel.
+the configured signature thresholds. The top-level targets role must list both `release.json`
+and the platform artifact with their hashes. The bridge skips delegated roles. The offline
+root selects the ML-DSA parameter set for each key. A failed check stops the update. Ordinary builds continue to use the current RSA channel.
 
 Run `make test-mldsa` to exercise both build variants with disposable roots and a local
 repository. For the bridge release, supply the offline-approved public root at the path above
