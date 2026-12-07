@@ -111,7 +111,7 @@ has no systemd; on a real machine the service runs the collection every 15 minut
 read from `SHIPPER_AUTH_KEY`, so this also enrolls:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/QuesmaOrg/quesma-shipper/main/src/packaging/linux/install.sh
+curl -fsSLO https://github.com/QuesmaOrg/quesma-shipper/releases/latest/download/install.sh
 sh install.sh --no-service --server "$FLEET_MANAGER_URL"
 export PATH=$HOME/.local/bin:$PATH
 ```

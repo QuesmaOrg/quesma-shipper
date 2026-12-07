@@ -44,19 +44,22 @@ snapshot and timestamp. The top-level targets metadata must list both `release.j
 the platform artifact. After cutover, existing RSA installations keep running and reject new
 updates. Users install the new package once, directly or through IT.
 
-1. Supply the offline-signed public ML-DSA root. Give it the next unused root version at the
-   existing URL. Run `make test-mldsa` for the disposable cutover test and
-   `cd src && go test -tags=tufpqc ./packaging/common` to check the production trust anchor.
-2. Build the first ML-DSA release and every subsequent release with `GOFLAGS=-tags=tufpqc` in
-   every shipper packaging job, including macOS. Switch publishing, scheduled refresh and root
-   expiry checks to the new keys and root. The current workflow still signs releases with RSA.
-3. Stop the RSA publisher and its scheduled or pending jobs before writing to the same paths.
-   Keep versioned metadata and hash-addressed targets immutable. Upload the new targets and
-   fresh versioned metadata, then publish `timestamp.json` last. An RSA client can first see a
-   verification error as soon as the new numbered root becomes visible.
-4. Update the Linux bootstrap target name and hashes to the released ML-DSA build. Verify the
-   installer links and Homebrew cask, then check that a freshly installed client accepts a
-   higher-version ML-DSA update. Track the production cutover in
+The publisher embeds the public ML-DSA root in every release package. The three online keys
+are GitHub environment secrets. See [the key ceremony](scripts/tuf/KEYS.md) for the formats
+and secret names.
+
+1. Finish any pending RSA publication or refresh before merging the cutover. A push to
+   `main` builds and publishes the first ML-DSA artifacts at the existing URLs. On this first
+   release, the publisher checks the previous RSA repository and signs the newly built files.
+2. Publication creates immutable hash-addressed targets and numbered metadata before replacing
+   the timestamp conditionally. A stale release or concurrent timestamp change fails the job.
+3. Install a new package. The GitHub release includes a Linux `install.sh` pinned to that
+   release's binaries, as well as the Homebrew cask. Verify those links, then verify that a
+   fresh install accepts a higher-version ML-DSA release.
+4. Check the first scheduled refresh. Snapshot and timestamp expire after seven days.
+   Targets expire after 90 days and are renewed within 30 days of expiry. For expired online
+   metadata, run the manual workflow with `recover_expired_repository` enabled. The offline
+   root has a separate 30-day alert. Track production verification in
    [issue #201](https://github.com/QuesmaOrg/quesma-shipper/issues/201).
 
 ## Friendly download URLs

@@ -14,6 +14,8 @@ on:
     paths:
       - "src/**"
       - "scripts/release-version.sh"
+      - "scripts/tuf/publish.py"
+      - "scripts/tuf/r2.sh"
       - "VERSION"
       - "Makefile"
       - ".github/workflows/quesma-shipper-release.yml"
@@ -30,6 +32,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  GOFLAGS: -tags=tufpqc
 
 jobs:
   version:
@@ -285,64 +290,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Enforce the 30-day renewal window
         run: |
-          roots=src/packaging/common/roots
-          [[ -d "$roots" ]] || { echo '::error::Commit the offline-signed roots/1.root.json before merging'; exit 1; }
-          root=$(find "$roots" -name '*.root.json' -print | sort -V | tail -1)
-          [[ -f "$root" ]] || { echo '::error::Commit the offline-signed roots/1.root.json before merging'; exit 1; }
+          root=src/packaging/common/roots/pqc.root.json
           expires=$(jq -er '.signed.expires | strings' "$root")
           expiry=$(date -d "$expires" +%s)
           remaining=$(( expiry - $(date +%s) ))
           (( remaining >= 2592000 )) || { echo '::error::TUF root expires within 30 days; perform the offline renewal ceremony'; exit 1; }
 
-  prepare-tuftool:
-    name: Prepare tuftool
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: tuftool-cache
-        with:
-          path: ~/.cache/quesma-ci/tuftool/0.17.0
-          key: tuftool-v1-${{ runner.os }}-${{ runner.arch }}-0.17.0
-
-      - name: Build tuftool
-        if: steps.tuftool-cache.outputs.cache-hit != 'true'
-        run: |
-          tool_dir="$HOME/.cache/quesma-ci/tuftool/0.17.0"
-          install_dir="$RUNNER_TEMP/tuftool-install"
-          mkdir -p "$tool_dir"
-          cargo install tuftool --version 0.17.0 --locked --root "$install_dir"
-          install -m 0755 "$install_dir/bin/tuftool" "$tool_dir/tuftool"
-          cd "$tool_dir"
-          sha256sum tuftool > tuftool.sha256
-
-      - name: Verify tuftool
-        run: |
-          tool_dir="$HOME/.cache/quesma-ci/tuftool/0.17.0"
-          cd "$tool_dir"
-          sha256sum --check --strict tuftool.sha256
-          [[ "$(./tuftool --version)" == "tuftool 0.17.0" ]]
-
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: steps.tuftool-cache.outputs.cache-hit != 'true'
-        with:
-          path: ~/.cache/quesma-ci/tuftool/0.17.0
-          key: tuftool-v1-${{ runner.os }}-${{ runner.arch }}-0.17.0
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-tuftool
-          path: |
-            ~/.cache/quesma-ci/tuftool/0.17.0/tuftool
-            ~/.cache/quesma-ci/tuftool/0.17.0/tuftool.sha256
-          compression-level: 0
-          retention-days: 1
-
   publish-tuf:
     name: ${{ github.event_name == 'push' && 'Publish release to TUF/R2' || github.event_name == 'workflow_dispatch' && 'Recover TUF metadata' || 'Refresh TUF metadata' }}
-    needs: [build, build-macos, build-windows-setup, check-tuf-root, prepare-tuftool]
+    needs: [version, build, build-macos, build-windows-setup, check-tuf-root]
     # A scheduled run skips build; every non-skipped prerequisite must still succeed.
-    if: ${{ !failure() && !cancelled() }}
+    if: ${{ github.ref == 'refs/heads/main' && !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     # Serialize only R2 publication, so a release awaiting approval cannot block refreshes.
@@ -357,18 +315,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release-tuftool
-          path: ${{ runner.temp }}/tuftool
-
-      - name: Verify tuftool
+      - name: Install the pinned TUF publisher
         run: |
-          cd "$RUNNER_TEMP/tuftool"
-          sha256sum --check --strict tuftool.sha256
-          chmod 0755 tuftool
-          [[ "$(./tuftool --version)" == "tuftool 0.17.0" ]]
-          echo "$RUNNER_TEMP/tuftool" >> "$GITHUB_PATH"
+          python3 -m venv "$RUNNER_TEMP/tuf"
+          "$RUNNER_TEMP/tuf/bin/python" -m pip install --only-binary=:all: --require-hashes \
+            -r src/packaging/common/testdata/mldsa/requirements.txt
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: github.event_name == 'push'
@@ -384,47 +335,34 @@ jobs:
           AWS_ENDPOINT_URL: ${{ vars.R2_ENDPOINT }}
           AWS_REGION: auto
           R2_URI: ${{ vars.R2_URI }}
-        run: |
-          mkdir -p .tuf/metadata artifacts
-          aws s3 sync "${R2_URI%/}/metadata/" .tuf/metadata/ --no-progress
+        run: bash scripts/tuf/r2.sh fetch
 
-      - name: Sign TUF metadata
+      - name: Verify the current repository and select the signing roles
+        id: plan
         env:
-          TUF_SIGNING_KEY_B64: ${{ secrets.TUF_SIGNING_KEY_B64 }}
-          ADD_TARGETS: ${{ github.event_name == 'push' }}
-          RECOVER_EXPIRED_REPOSITORY: ${{ github.event_name == 'workflow_dispatch' && inputs.recover_expired_repository }}
-        run: |
-          umask 077
-          key="$RUNNER_TEMP/tuf-operational.pem"
-          echo "::add-mask::$key"
-          trap 'rm -f "$key"' EXIT
-          install -m 0600 /dev/null "$key"
-          printf '%s' "$TUF_SIGNING_KEY_B64" | base64 --decode > "$key"
-          [[ -s "$key" ]] || { echo '::error::Decoded TUF signing key is empty'; exit 1; }
+          RELEASE_VERSION: ${{ needs.version.outputs.value }}
+          RECOVER_EXPIRED: ${{ github.event_name == 'workflow_dispatch' && inputs.recover_expired_repository }}
+        run: '"$RUNNER_TEMP/tuf/bin/python" scripts/tuf/publish.py --current .tuf/metadata --plan >> "$GITHUB_OUTPUT"'
 
-          version=$(date +%s)
-          targets_expires=$(date -u -d '+90 days' +%Y-%m-%dT%H:%M:%SZ)
-          snapshot_expires=$(date -u -d '+7 days' +%Y-%m-%dT%H:%M:%SZ)
-          timestamp_expires=$(date -u -d '+7 days' +%Y-%m-%dT%H:%M:%SZ)
-          root=$(find .tuf/metadata -name '*.root.json' -print | sort -V | tail -1)
-          targets=()
-          recovery=()
-          [[ "$ADD_TARGETS" != true ]] || targets=(--add-targets artifacts)
-          [[ "$RECOVER_EXPIRED_REPOSITORY" != true ]] || recovery=(--allow-expired-repo)
+      - name: Download the previous release manifest
+        if: github.event_name == 'push'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_ENDPOINT_URL: ${{ vars.R2_ENDPOINT }}
+          AWS_REGION: auto
+          R2_URI: ${{ vars.R2_URI }}
+          MANIFEST: ${{ steps.plan.outputs.manifest_object }}
+        run: bash scripts/tuf/r2.sh manifest "$MANIFEST"
 
-          if [[ -z "$root" ]]; then
-            root=src/packaging/common/roots/1.root.json
-            tuftool create --root "$root" --key "$key" "${targets[@]}" \
-              --targets-expires "$targets_expires" --targets-version "$version" \
-              --snapshot-expires "$snapshot_expires" --snapshot-version "$version" \
-              --timestamp-expires "$timestamp_expires" --timestamp-version "$version" --outdir .tuf
-          else
-            tuftool update --root "$root" --key "$key" "${targets[@]}" "${recovery[@]}" \
-              --metadata-url "file://$PWD/.tuf/metadata/" \
-              --targets-expires "$targets_expires" --targets-version "$version" \
-              --snapshot-expires "$snapshot_expires" --snapshot-version "$version" \
-              --timestamp-expires "$timestamp_expires" --timestamp-version "$version" --outdir .tuf
-          fi
+      - name: Sign release or refresh metadata
+        env:
+          RELEASE_VERSION: ${{ needs.version.outputs.value }}
+          RECOVER_EXPIRED: ${{ github.event_name == 'workflow_dispatch' && inputs.recover_expired_repository }}
+          TUF_MLDSA_TARGETS_PEM: ${{ steps.plan.outputs.needs_targets == 'true' && secrets.TUF_MLDSA_TARGETS_PEM || '' }}
+          TUF_MLDSA_SNAPSHOT_PEM: ${{ secrets.TUF_MLDSA_SNAPSHOT_PEM }}
+          TUF_MLDSA_TIMESTAMP_PEM: ${{ secrets.TUF_MLDSA_TIMESTAMP_PEM }}
+        run: '"$RUNNER_TEMP/tuf/bin/python" scripts/tuf/publish.py --current .tuf/metadata'
 
       - name: Publish to R2
         env:
@@ -433,21 +371,7 @@ jobs:
           AWS_ENDPOINT_URL: ${{ vars.R2_ENDPOINT }}
           AWS_REGION: auto
           R2_URI: ${{ vars.R2_URI }}
-        run: |
-          if [[ -d .tuf/targets ]]; then
-            while IFS= read -r -d '' target; do
-              object=${target#.tuf/targets/}
-              filename=${object#*.}
-              [[ "$object" =~ ^[0-9a-f]{64}\.[A-Za-z0-9._-]+$ ]] || {
-                echo "::error::Unexpected TUF target name: $object"
-                exit 1
-              }
-              aws s3 cp "$target" "${R2_URI%/}/targets/$object" \
-                --content-disposition "attachment; filename=\"$filename\"" --no-progress
-            done < <(find -L .tuf/targets -type f -print0)
-          fi
-          aws s3 sync .tuf/metadata/ "${R2_URI%/}/metadata/" --exclude timestamp.json --no-progress
-          aws s3 cp .tuf/metadata/timestamp.json "${R2_URI%/}/metadata/timestamp.json" --no-progress
+        run: bash scripts/tuf/r2.sh publish
 
   announce-github-release:
     name: Announce release on GitHub
@@ -471,6 +395,17 @@ jobs:
           RELEASE_VERSION: ${{ needs.version.outputs.value }}
         run: python3 scripts/homebrew-cask.py "$RELEASE_VERSION" artifacts > quesma-shipper.rb
 
+      - name: Pin the Linux installer to this release
+        run: |
+          amd64=$(sha256sum artifacts/quesma-shipper-linux-amd64 | cut -d' ' -f1)
+          arm64=$(sha256sum artifacts/quesma-shipper-linux-arm64 | cut -d' ' -f1)
+          sed -e 's/^bootstrap_name=.*/bootstrap_name=quesma-shipper/' \
+              -e "s/^bootstrap_amd64=.*/bootstrap_amd64=$amd64/" \
+              -e "s/^bootstrap_arm64=.*/bootstrap_arm64=$arm64/" src/packaging/linux/install.sh > install.sh
+          grep -Fxq 'bootstrap_name=quesma-shipper' install.sh
+          grep -Fxq "bootstrap_amd64=$amd64" install.sh
+          grep -Fxq "bootstrap_arm64=$arm64" install.sh
+
       # A custodian hands quesma-unseal a private key, so its hashes are also published here, on
       # GitHub: a second source beside the download Worker (README step 6).
       - name: Hash the quesma-unseal binaries
@@ -485,11 +420,11 @@ jobs:
           RELEASE_VERSION: ${{ needs.version.outputs.value }}
         run: |
           if gh release view "$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_VERSION" quesma-shipper.rb quesma-unseal-SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+            gh release upload "$RELEASE_VERSION" quesma-shipper.rb quesma-unseal-SHA256SUMS install.sh --clobber --repo "$GITHUB_REPOSITORY"
             exit 0
           fi
 
-          gh release create "$RELEASE_VERSION" quesma-shipper.rb quesma-unseal-SHA256SUMS \
+          gh release create "$RELEASE_VERSION" quesma-shipper.rb quesma-unseal-SHA256SUMS install.sh \
             --repo "$GITHUB_REPOSITORY" \
             --title "Quesma Shipper $RELEASE_VERSION" \
             --notes-file - <<EOF
@@ -503,7 +438,7 @@ jobs:
           | Windows 10 1809+ | [Download QuesmaShipperSetup-amd64.exe](https://updates.quesma.dev/download/QuesmaShipperSetup-amd64.exe) (.exe installer, x64) or [QuesmaShipperSetup-arm64.exe](https://updates.quesma.dev/download/QuesmaShipperSetup-arm64.exe) (.exe installer, Arm64) |
           | Linux | Run the installer script below (x64 or Arm64) |
 
-              curl -fsSLO https://raw.githubusercontent.com/QuesmaOrg/quesma-shipper/main/src/packaging/linux/install.sh
+              curl -fsSLO https://github.com/QuesmaOrg/quesma-shipper/releases/download/$RELEASE_VERSION/install.sh
               sh install.sh
 
           The Linux script downloads a hash-pinned bootstrap binary and installs a systemd user service.
