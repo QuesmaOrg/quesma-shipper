@@ -54,7 +54,7 @@ func TestAnchorLiterals(t *testing.T) {
 		"hashicorp-tf-api-token":          "sweep",
 		"vault-token":                     `wb ["hvs." "hvb."]`,
 		"azure-ad-client-secret":          "sweep",
-		"age-secret-key":                  `wb ["AGE-SECRET-KEY-1"]`,
+		"age-secret-key":                  `wb ["AGE-SECRET-KEY-"]`,
 		"sentry-token":                    `wb ["sntrys_" "sntryu_"]`,
 		"1password-service-account-token": `wb ["ops_eyJ"]`,
 		"perplexity-api-key":              `wb ["pplx-"]`,

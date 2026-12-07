@@ -19,7 +19,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"gopkg.in/yaml.v3"
 )
@@ -166,8 +165,8 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 	if parsedID.String() != strings.ToLower(req.InstallID) {
 		req.InstallID = parsedID.String()
 	}
-	if _, err := age.ParseX25519Recipient(req.AgeRecipient); err != nil {
-		http.Error(w, "age_recipient does not parse as an age X25519 recipient", http.StatusBadRequest)
+	if _, err := parseRecipient(req.AgeRecipient); err != nil {
+		http.Error(w, "age_recipient does not parse as an age recipient", http.StatusBadRequest)
 		return
 	}
 	pub, err := base64.StdEncoding.DecodeString(req.DevicePublicKey)
@@ -317,6 +316,11 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request, rec Instal
 	}
 	s.collectionErrors.Delete(rec.Organization)
 	cfg = s.defaults.resolve(cfg)
+	if err := validateConfig(cfg); err != nil {
+		s.logCollectionError(rec.Organization, err.Error())
+		http.Error(w, "config unavailable", http.StatusInternalServerError)
+		return
+	}
 	collection, rendered := collectionForBuild(cfg.Collection, catalog)
 	s.logServedNotes(rec, append(notes, rendered...))
 	cfg.Collection = collection

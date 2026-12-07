@@ -775,3 +775,52 @@ func TestResealRefusesWhatItCannotCheck(t *testing.T) {
 		t.Fatalf("out tree %v, want empty", got)
 	}
 }
+
+func TestOpenAndResealWithPostQuantumHybridKeys(t *testing.T) {
+	a := newArchive(t)
+	pq1, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pq2, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(t.TempDir(), "pq.agekey")
+	if err := os.WriteFile(keyPath, []byte(pq1.String()+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	key := objectKey(installA, claude, "99ff")
+	a.put(key, manifest(installA, claude, "/a/pq.jsonl"), "pq-payload\n", t0, pq1.Recipient())
+
+	a.key = keyPath
+	a.wantResealSummary(a.run("reseal", "-to", pq2.Recipient().String()), 0, 1, 0, 0)
+	a.wantStderr()
+
+	resealed := a.readPlain(key, t0)
+	for _, id := range []age.Identity{pq1, pq2} {
+		_, payload, err := transforms.Open(resealed, id)
+		if err != nil {
+			t.Fatalf("open resealed PQ object: %v", err)
+		}
+		if string(payload) != "pq-payload\n" {
+			t.Fatalf("payload = %q", payload)
+		}
+	}
+}
+
+func TestResealRejectsCrossingClassicAndPostQuantumFamilies(t *testing.T) {
+	a := newArchive(t)
+	pq, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.put(objectKey(installA, claude, "11aa"), manifest(installA, claude, "/a/classic.jsonl"), "x\n", t0)
+	a.wantResealSummary(a.run("reseal", "-to", pq.Recipient().String()), 1, 0, 0, 1)
+	if !strings.Contains(a.stderrStr, "incompatible recipients") {
+		t.Fatalf("stderr = %s", a.stderrStr)
+	}
+	if got := a.listPlain(); len(got) != 0 {
+		t.Fatalf("out tree %v, want empty", got)
+	}
+}

@@ -70,3 +70,11 @@ func TestConfigDocumentValidationErrorUsesSchemaID(t *testing.T) {
 		t.Errorf("validation error must identify the embedded schema and invalid field without a filesystem URL: %s", message)
 	}
 }
+
+func TestConfigDocumentAcceptsPostQuantumRecipient(t *testing.T) {
+	pq := "age1pq1" + strings.Repeat("q", 1952)
+	raw := `{"config_version":1,"encryption":{"include_install_recipient":false,"additional_recipients":["` + pq + `"]}}`
+	if err := protocol.ValidateConfigDocument([]byte(raw)); err != nil {
+		t.Fatalf("post-quantum recipient rejected: %v", err)
+	}
+}

@@ -87,3 +87,22 @@ func TestRecipientsForRefusesAnUnparseableRecipient(t *testing.T) {
 			"not sealed to fewer readers than configured")
 	}
 }
+
+func TestRecipientsForAcceptsHybridPostQuantumRecipient(t *testing.T) {
+	id, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pq := id.Recipient().String()
+	got, err := recipientsFor(&config.Effective{
+		IncludeInstallRecipient: false,
+		AdditionalRecipients:    []string{pq},
+	}, testUnit(t))
+	if err != nil {
+		t.Fatalf("hybrid recipient refused: %v", err)
+	}
+	rt := &Runtime{recipients: got}
+	if recs := rt.Recipients(); len(recs) != 1 || recs[0] != pq {
+		t.Fatalf("Runtime.Recipients() = %v, want [%s]", recs, pq)
+	}
+}

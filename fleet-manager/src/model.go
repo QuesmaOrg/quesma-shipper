@@ -272,26 +272,47 @@ func validateConfig(c FleetConfig) error {
 		return errors.New("configuration would leave installs with no encryption recipient")
 	}
 	seen := map[string]bool{}
+	var effective []age.Recipient
 	for _, recipient := range c.AgeRecipients {
-		if err := validateRecipient(recipient); err != nil {
+		if recipient == quesmaETLAgeRecipient {
+			return errors.New("the Quesma ETL recipient is managed by allow_quesma_etl")
+		}
+		rec, err := parseRecipient(recipient)
+		if err != nil {
 			return err
 		}
 		if seen[recipient] {
 			return errors.New("age recipients must be unique")
 		}
 		seen[recipient] = true
+		effective = append(effective, rec)
+	}
+	if c.quesmaETLEnabled() {
+		rec, err := parseRecipient(quesmaETLAgeRecipient)
+		if err != nil {
+			return err
+		}
+		effective = append(effective, rec)
+	}
+	if c.IncludeInstallRecipient {
+		effective = append(effective, classicInstallRecipient)
 	}
 	if a := c.AnalyticsIdentity; a != nil {
 		// Encrypted for another slug, it would never decrypt under this organization's context.
 		if a.Organization != c.Organization {
 			return fmt.Errorf("the analytics identity was made for organization %q, not %q", a.Organization, c.Organization)
 		}
-		if err := validateRecipient(a.Recipient); err != nil {
+		if a.Recipient == quesmaETLAgeRecipient {
+			return errors.New("analytics identity: the Quesma ETL recipient is managed by allow_quesma_etl")
+		}
+		rec, err := parseRecipient(a.Recipient)
+		if err != nil {
 			return fmt.Errorf("analytics identity: %w", err)
 		}
 		if seen[a.Recipient] {
 			return errors.New("the analytics recipient must not also be a custodian's")
 		}
+		effective = append(effective, rec)
 		if !kmsKeyARNPattern.MatchString(a.KMSKey) {
 			return errors.New("analytics identity: kms_key must be a KMS key ARN")
 		}
@@ -303,24 +324,36 @@ func validateConfig(c FleetConfig) error {
 			return errors.New("private age identities are forbidden")
 		}
 	}
+	if _, err := age.Encrypt(io.Discard, effective...); err != nil {
+		return fmt.Errorf("incompatible age recipients: %w", err)
+	}
 	return nil
 }
 
-func validateRecipient(recipient string) error {
-	if recipient == quesmaETLAgeRecipient {
-		return errors.New("the Quesma ETL recipient is managed by allow_quesma_etl")
+// classicInstallRecipient is a fixed X25519 recipient used only to check compatibility with an install's own X25519 key type.
+var classicInstallRecipient = func() age.Recipient {
+	rec, err := age.ParseX25519Recipient(quesmaETLAgeRecipient)
+	if err != nil {
+		panic(err)
 	}
+	return rec
+}()
+
+func parseRecipient(recipient string) (age.Recipient, error) {
 	if strings.HasPrefix(recipient, "AGE-SECRET-KEY-") {
-		return errors.New("private age identities are forbidden")
+		return nil, errors.New("private age identities are forbidden")
+	}
+	if strings.ContainsAny(recipient, "\r\n") {
+		return nil, errors.New("each age recipient entry must be a single line")
 	}
 	parsed, err := age.ParseRecipients(strings.NewReader(recipient + "\n"))
 	if err != nil {
-		return fmt.Errorf("invalid public age recipient: %w", err)
+		return nil, fmt.Errorf("invalid public age recipient: %w", err)
 	}
 	if len(parsed) != 1 {
-		return errors.New("each age recipient entry must contain exactly one public recipient")
+		return nil, errors.New("each age recipient entry must contain exactly one public recipient")
 	}
-	return nil
+	return parsed[0], nil
 }
 
 func validateDisplayName(name string) error { return validateHumanName("display name", name) }
