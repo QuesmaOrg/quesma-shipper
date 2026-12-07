@@ -28,9 +28,11 @@ for role in targets snapshot timestamp; do
 done
 ```
 
-## On the offline root machine
+## Sign the root offline
 
-Transfer the reviewed checkout, the hashed wheel set for the offline machine's OS, architecture and Python version, and **only the three public files** from `online/public/`. Use the same platform as the release workstation to reuse its wheel set. From the offline checkout, run the following, substituting the paths to the transferred files and an encrypted offline storage directory.
+The root key authorizes replacements for every release key. Daily builds and metadata refreshes only use the three online keys. You can use the same trusted laptop: disconnect after preparing the tools, mount an encrypted removable drive, and run the root command below with its output directory on that drive. Use the existing virtual environment and `$work/online/public` as the input. Copy the public JSON to the checkout, back up the private key offline, and eject the drive before reconnecting. This assumes the laptop is clean.
+
+For stronger isolation, use a dedicated offline machine. Transfer the reviewed checkout, the hash-pinned wheels for that machine’s OS, architecture and Python version, and only the three public files from `online/public/`. On that machine run the following, substituting the paths to the transferred files and encrypted storage.
 
 ```sh
 umask 077
