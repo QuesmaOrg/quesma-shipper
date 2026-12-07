@@ -1,6 +1,6 @@
 # Quesma Shipper
 
-[![version](https://img.shields.io/badge/version-0.0.3-blue)](#developer-install-the-shipper-each-machine)
+[![version](https://img.shields.io/badge/version-1.0.0-blue)](#developer-install-the-shipper-each-machine)
 
 Quesma Shipper collects the session files that AI coding agents write on developer machines,
 redacts the secrets and personal data its rules detect in transcripts and context files, encrypts
