@@ -233,6 +233,16 @@ jobs:
         with:
           go-version-file: src/go.mod
           cache-dependency-path: src/go.sum
+      - name: Verify the shell-generated ML-DSA trust root
+        run: |
+          export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          bash scripts/tuf/keys.sh online "$tmp/online"
+          bash scripts/tuf/keys.sh root "$tmp/online/public" "$tmp/offline" 2
+          jq -n --arg embedded "$PWD/src/packaging/common/roots/pqc.root.json" \
+            --arg generated "$tmp/offline/pqc.root.json" '{Replace:{($embedded):$generated}}' > "$tmp/overlay.json"
+          (cd src && go test -tags=tufpqc -overlay "$tmp/overlay.json" -run '^TestMLDSATrustAnchor$' ./packaging/common)
       # The unit suite runs on Linux and Windows; without this it never runs on darwin at all, and
       # the per-OS code it covers -- path and service handling above all -- is exactly where the
       # three platforms disagree.
