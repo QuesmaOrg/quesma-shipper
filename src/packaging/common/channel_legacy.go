@@ -12,8 +12,6 @@ import (
 //go:embed roots/1.root.json
 var trustedRoot []byte
 
-const baseURL = "https://updates.quesma.dev"
-
 func configureChannel(*config.UpdaterConfig) error { return nil }
 
 func checkRootPolicy(*metadata.Metadata[metadata.RootType]) error { return nil }

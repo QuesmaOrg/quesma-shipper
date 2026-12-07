@@ -18,8 +18,6 @@ import (
 //go:embed roots/pqc.root.json
 var trustedRoot []byte
 
-const baseURL = "https://updates.quesma.dev/pqc"
-
 func configureChannel(cfg *config.UpdaterConfig) error {
 	if err := requireMLDSARoles(cfg.LocalTrustedRoot); err != nil {
 		return err

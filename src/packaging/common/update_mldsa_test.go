@@ -21,9 +21,9 @@ func TestMLDSAStaging(t *testing.T) {
 	if dir == "" {
 		t.Fatal("run make test-mldsa to generate the signed repositories and embedded roots")
 	}
-	valid := "valid"
-	if baseURL == "https://updates.quesma.dev" {
-		valid = "legacy-rsa"
+	valid := os.Getenv("TUF_STAGING_REPOSITORY")
+	if valid != "legacy-rsa" && valid != "mldsa" {
+		t.Fatal("run make test-mldsa to select the matching trust anchor")
 	}
 	t.Run(valid, func(t *testing.T) {
 		useStagingRepository(t, filepath.Join(dir, valid))
@@ -34,7 +34,14 @@ func TestMLDSAStaging(t *testing.T) {
 			t.Fatalf("checking signed release: latest=%q available=%v err=%v", latest, available, err)
 		}
 		t.Logf("cold loopback check (including root rotation and release.json): %v", time.Since(start))
-		for _, name := range []string{"1.root.json", "2.root.json", "1.targets.json", "1.snapshot.json", "timestamp.json"} {
+		version := 1
+		if valid == "mldsa" {
+			version = 3
+		}
+		for _, name := range []string{
+			fmt.Sprintf("%d.root.json", version), fmt.Sprintf("%d.root.json", version+1),
+			fmt.Sprintf("%d.targets.json", version), fmt.Sprintf("%d.snapshot.json", version), "timestamp.json",
+		} {
 			info, err := os.Stat(filepath.Join(dir, valid, "metadata", name))
 			if err != nil {
 				t.Fatal(err)
@@ -54,6 +61,17 @@ func TestMLDSAStaging(t *testing.T) {
 		}
 	})
 	if valid == "legacy-rsa" {
+		t.Run("rsa-install-after-cutover", func(t *testing.T) {
+			useStagingRepository(t, filepath.Join(dir, "mldsa"))
+			_, err := Update(t.Context(), Options{Current: "1.0.0"}, BinaryTarget, func([]byte, string) error {
+				t.Fatal("RSA installation applied a post-cutover update")
+				return nil
+			})
+			var threshold *metadata.ErrUnsignedMetadata
+			if !errors.As(err, &threshold) || !strings.Contains(threshold.Msg, "root") {
+				t.Fatalf("expected the RSA trust chain to reject the ML-DSA root, got %v", err)
+			}
+		})
 		return
 	}
 
@@ -124,7 +142,7 @@ type stagingTransport struct {
 }
 
 func (s stagingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	path, ok := strings.CutPrefix(req.URL.String(), baseURL+"/")
+	path, ok := strings.CutPrefix(req.URL.String(), "https://updates.quesma.dev/")
 	if !ok {
 		return nil, fmt.Errorf("unexpected TUF URL %q", req.URL)
 	}

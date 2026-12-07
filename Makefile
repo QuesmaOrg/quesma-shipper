@@ -103,8 +103,8 @@ test-mldsa: ## Verify a disposable Python-signed TUF repository with the shipper
 	"$$tmp/bin/python" -m pip install --only-binary=:all: --require-hashes -r $(MODULE)/packaging/common/testdata/mldsa/requirements.txt; \
 	cd $(MODULE); export TUF_STAGING_DIR="$$tmp/repos"; \
 	"$$tmp/bin/python" packaging/common/testdata/mldsa/publish.py "$$TUF_STAGING_DIR" "$$(go env GOOS)/$$(go env GOARCH)"; \
-	go test -tags tufstaging -overlay "$$TUF_STAGING_DIR/legacy.overlay.json" -run '^TestMLDSAStaging$$' -count=1 -v ./packaging/common; \
-	go test -tags tufstaging,tufpqc -overlay "$$TUF_STAGING_DIR/pqc.overlay.json" -run '^(TestMLDSAStaging|TestBridgeTrustAnchor)$$' -count=1 -v ./packaging/common
+	TUF_STAGING_REPOSITORY=legacy-rsa go test -tags tufstaging -overlay "$$TUF_STAGING_DIR/legacy.overlay.json" -run '^TestMLDSAStaging$$' -count=1 -v ./packaging/common; \
+	TUF_STAGING_REPOSITORY=mldsa go test -tags tufstaging,tufpqc -overlay "$$TUF_STAGING_DIR/pqc.overlay.json" -run '^(TestMLDSAStaging|TestMLDSATrustAnchor)$$' -count=1 -v ./packaging/common
 
 .PHONY: race
 race: ## Run the unit suite under the race detector

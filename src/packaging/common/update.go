@@ -18,6 +18,7 @@ import (
 )
 
 const (
+	baseURL              = "https://updates.quesma.dev"
 	defaultCheckTimeout  = 2 * time.Minute
 	defaultUpdateTimeout = 5 * time.Minute
 )

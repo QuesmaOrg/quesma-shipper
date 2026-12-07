@@ -12,7 +12,7 @@ import (
 //go:embed roots/1.root.json
 var legacyTestRoot []byte
 
-func TestBridgeTrustAnchor(t *testing.T) {
+func TestMLDSATrustAnchor(t *testing.T) {
 	if err := requireMLDSARoles(trustedRoot); err != nil {
 		t.Fatal(err)
 	}
@@ -20,6 +20,6 @@ func TestBridgeTrustAnchor(t *testing.T) {
 		t.Fatalf("embedded root does not meet its own signature threshold: %v", err)
 	}
 	if err := requireMLDSARoles(legacyTestRoot); err == nil {
-		t.Fatal("accepted the legacy RSA root as a bridge trust anchor")
+		t.Fatal("accepted the legacy RSA root as an ML-DSA trust anchor")
 	}
 }

@@ -1,6 +1,7 @@
 """Publish temporary TUF repositories for the Go staging test; all private keys stay in memory."""
 
 import json
+import shutil
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -9,7 +10,7 @@ from securesystemslib.signer import CryptoSigner
 from tuf.api.metadata import DelegatedRole, Delegations, MetaFile, Metadata, Root, Snapshot, TargetFile, Targets, Timestamp
 
 
-def publish(directory, platform, signers, old_root, rsa, fault_role=None, fault=None):
+def publish(directory, platform, signers, old_root, rsa, fault_role=None, fault=None, *, first_version=3):
     expires = datetime.now(timezone.utc) + timedelta(days=1)
     metadata_dir = directory / "metadata"
     target_dir = directory / "targets"
@@ -20,7 +21,7 @@ def publish(directory, platform, signers, old_root, rsa, fault_role=None, fault=
         md = Metadata(payload)
         for key in keys:
             md.sign(key, append=True)
-        if payload.type == fault_role and name != "1.root.json" and fault != "allow-rsa":
+        if payload.type == fault_role and name != f"{first_version}.root.json" and fault != "allow-rsa":
             if fault == "rsa-only":
                 md.sign(rsa)
             elif fault == "missing":
@@ -38,13 +39,13 @@ def publish(directory, platform, signers, old_root, rsa, fault_role=None, fault=
         (metadata_dir / name).write_bytes(raw)
         return MetaFile.from_data(payload.version, raw, ["sha256"])
 
-    for version, root_key in [(1, old_root), (2, signers["root"])]:
+    for version, root_key in [(first_version, old_root), (first_version + 1, signers["root"])]:
         root = Root(version=version, expires=expires)
         for role, key in signers.items():
             root.add_key((root_key if role == "root" else key).public_key, role)
-        if version == 2 and fault == "allow-rsa":
+        if version != first_version and fault == "allow-rsa":
             root.add_key(rsa.public_key, fault_role)
-        keys = [old_root, root_key] if version == 2 else [old_root]
+        keys = [old_root, root_key] if version != first_version else [old_root]
         write(f"{version}.root.json", root, *keys)
 
     binary = "quesma-shipper-" + platform.replace("/", "-")
@@ -52,7 +53,7 @@ def publish(directory, platform, signers, old_root, rsa, fault_role=None, fault=
         binary += ".exe"
     release = {"version": "1.0.1", "published_at": "2026-01-01T00:00:00Z", "targets": {platform: binary}}
     files = {"release.json": json.dumps(release).encode(), binary: b"staging platform artifact"}
-    targets = Targets(expires=expires)
+    targets = Targets(version=first_version, expires=expires)
     for name, data in files.items():
         target = TargetFile.from_data(name, data, ["sha256"])
         targets.targets[name] = target
@@ -69,10 +70,10 @@ def publish(directory, platform, signers, old_root, rsa, fault_role=None, fault=
         snapshot_files["packages.json"] = MetaFile(version=1)
 
     # Hash each final child so even the negative cases reach signature verification.
-    snapshot_files["targets.json"] = write("1.targets.json", targets, signers["targets"])
-    snapshot = Snapshot(expires=expires, meta=snapshot_files)
-    snapshot_meta = write("1.snapshot.json", snapshot, signers["snapshot"])
-    write("timestamp.json", Timestamp(expires=expires, snapshot_meta=snapshot_meta), signers["timestamp"])
+    snapshot_files["targets.json"] = write(f"{first_version}.targets.json", targets, signers["targets"])
+    snapshot = Snapshot(version=first_version, expires=expires, meta=snapshot_files)
+    snapshot_meta = write(f"{first_version}.snapshot.json", snapshot, signers["snapshot"])
+    write("timestamp.json", Timestamp(version=first_version, expires=expires, snapshot_meta=snapshot_meta), signers["timestamp"])
 
 
 def main():
@@ -81,7 +82,7 @@ def main():
     rsa = CryptoSigner.generate_rsa(size=2048)
     keys = {role: CryptoSigner.generate_mldsa(scheme="ml-dsa-65/1") for role in roles}
     old_root = CryptoSigner.generate_mldsa(scheme="ml-dsa-65/1")
-    publish(directory / "valid", platform, keys, old_root, rsa)
+    publish(directory / "mldsa", platform, keys, old_root, rsa)
     for role in roles:
         for fault in ("missing", "invalid", "rsa-only", "allow-rsa"):
             publish(directory / f"{role}-{fault}", platform, keys, old_root, rsa, role, fault)
@@ -94,12 +95,18 @@ def main():
     # Existing releases trust one offline RSA key and one online key shared by all three roles.
     legacy = dict.fromkeys(roles, rsa)
     legacy["root"] = CryptoSigner.generate_rsa(size=2048)
-    publish(directory / "legacy-rsa", platform, legacy, CryptoSigner.generate_rsa(size=2048), rsa)
+    publish(directory / "legacy-rsa", platform, legacy, CryptoSigner.generate_rsa(size=2048), rsa, first_version=1)
+    # The in-place cutover preserves previously published versioned metadata.
+    for path in (directory / "legacy-rsa" / "metadata").glob("[0-9]*.json"):
+        shutil.copyfile(path, directory / "mldsa" / "metadata" / path.name)
 
     # Compile each updater with its repository's public anchor, exactly as for a release build.
     roots = Path(__file__).resolve().parents[2] / "roots"
-    for channel, embedded, repo in [("legacy", "1.root.json", "legacy-rsa"), ("pqc", "pqc.root.json", "valid")]:
-        generated = directory / repo / "metadata" / "1.root.json"
+    for channel, embedded, repo, root in [
+        ("legacy", "1.root.json", "legacy-rsa", "1.root.json"),
+        ("pqc", "pqc.root.json", "mldsa", "3.root.json"),
+    ]:
+        generated = directory / repo / "metadata" / root
         overlay = {"Replace": {str(roots / embedded): str(generated.resolve())}}
         (directory / f"{channel}.overlay.json").write_text(json.dumps(overlay))
 

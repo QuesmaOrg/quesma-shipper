@@ -15,7 +15,7 @@ access does not provide a directory listing, so a `404` at the origin or at `/ta
 
 The stable public entry points are:
 
-- `https://updates.quesma.dev/metadata/1.root.json` — the initial offline-signed root of trust.
+- `https://updates.quesma.dev/metadata/1.root.json` — the initial RSA root. Each release embeds its own trusted root.
 - `https://updates.quesma.dev/metadata/timestamp.json` — the current timestamp metadata.
 
 The timestamp identifies the versioned snapshot, the snapshot identifies the versioned targets
@@ -36,23 +36,28 @@ The hash-addressed target URLs are immutable but not stable aliases: a new artif
 and therefore a new URL. They are appropriate for the updater and diagnostics, but not for a
 permanent link in the README.
 
-## Post-quantum bridge build
+## Switch self-updates to ML-DSA
 
-The `tufpqc` Go build tag embeds `src/packaging/common/roots/pqc.root.json` and fixes the
-updater's repository to `https://updates.quesma.dev/pqc/`. The bridge requires ML-DSA keys for
-root, targets, snapshot and timestamp in its embedded root and every rotation. Go TUF verifies
-the configured signature thresholds. The top-level targets role must list both `release.json`
-and the platform artifact with their hashes. The bridge skips delegated roles. The offline
-root selects the ML-DSA parameter set for each key. A failed check stops the update. Ordinary builds continue to use the current RSA channel.
+The ML-DSA build uses the existing `https://updates.quesma.dev/metadata/` and `/targets/` paths.
+It embeds `src/packaging/common/roots/pqc.root.json` and requires ML-DSA for root, targets,
+snapshot and timestamp. The top-level targets metadata must list both `release.json` and
+the platform artifact. After cutover, existing RSA installations keep running and reject new
+updates. Users install the new package once, directly or through IT.
 
-Run `make test-mldsa` to exercise both build variants with disposable roots and a local
-repository. For the bridge release, supply the offline-approved public root at the path above
-and run `cd src && go test -tags=tufpqc ./packaging/common`. Set `GOFLAGS=-tags=tufpqc` for
-every shipper packaging job for the bridge and subsequent releases, including the macOS package.
-For example, `GOFLAGS=-tags=tufpqc make dist` builds the platform binaries. The release workflow
-still publishes to the legacy repository. Provision and verify the new publisher and repository
-before distributing the bridge as the final RSA release. Track the rollout in
-[issue #201](https://github.com/QuesmaOrg/quesma-shipper/issues/201).
+1. Supply the offline-signed public ML-DSA root. Give it the next unused root version at the
+   existing URL. Run `make test-mldsa` for the disposable cutover test and
+   `cd src && go test -tags=tufpqc ./packaging/common` to check the production trust anchor.
+2. Build the first ML-DSA release and every subsequent release with `GOFLAGS=-tags=tufpqc` in
+   every shipper packaging job, including macOS. Switch publishing, scheduled refresh and root
+   expiry checks to the new keys and root. The current workflow still signs releases with RSA.
+3. Stop the RSA publisher and its scheduled or pending jobs before writing to the same paths.
+   Keep versioned metadata and hash-addressed targets immutable. Upload the new targets and
+   fresh versioned metadata, then publish `timestamp.json` last. An RSA client can first see a
+   verification error as soon as the new numbered root becomes visible.
+4. Update the Linux bootstrap target name and hashes to the released ML-DSA build. Verify the
+   installer links and Homebrew cask, then check that a freshly installed client accepts a
+   higher-version ML-DSA update. Track the production cutover in
+   [issue #201](https://github.com/QuesmaOrg/quesma-shipper/issues/201).
 
 ## Friendly download URLs
 
