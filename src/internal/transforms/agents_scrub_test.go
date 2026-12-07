@@ -24,6 +24,8 @@ func TestAgentJoinIdsSurvive(t *testing.T) {
 			`{"type":"message","id":2,"role":"assistant","tool_calls":"[{\"id\": \"` + agentCall + `\", \"call_id\": \"` + agentCall + `\", \"response_item_id\": \"fc_` + agentCall + `\", \"type\": \"function\"}]"}`,
 			`{"type":"message","id":3,"role":"tool","tool_call_id":"` + agentCall + `","tool_name":"read_file"}`,
 		},
+		// The untracked-folder record's random id, one the entropy rule takes when it is not exempt.
+		"shipper": {`{"record":"untracked_folder","version":1,"id":"2b1aef54b5405e895612780d1934c930","status":"marked"}`},
 	} {
 		payload := strings.Join(lines, "\n") + "\n"
 		res := scrubJSONL(t, newScrubber(t), family, payload)

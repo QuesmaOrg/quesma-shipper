@@ -104,6 +104,8 @@ func CompiledExemptions() map[string][]string {
 		"hermes": {
 			"tool_call_id", "tool_calls#json[].id", "tool_calls#json[].call_id", "tool_calls#json[].response_item_id",
 		},
-		"*": {"timestamp", "version"},
+		// The untracked-folder record's random id: 32 hex characters, the record's only name for its folder.
+		"shipper": {"id"},
+		"*":       {"timestamp", "version"},
 	}
 }
