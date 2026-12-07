@@ -48,6 +48,9 @@ jobs:
           go-version-file: src/go.mod
           cache: false
       - run: make test-mldsa
+      - name: Verify the embedded production public root
+        working-directory: src
+        run: go test -tags=tufpqc -run '^TestMLDSATrustAnchor$' ./packaging/common
 
   # Branch protection requires "check" to cover both independent jobs.
   check:

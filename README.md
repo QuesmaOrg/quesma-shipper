@@ -173,7 +173,7 @@ no cloud account: [On one machine](fleet-manager/README.md#on-one-machine).
    Windows setup also offer an administrator-managed all-users installation.
    - macOS: `brew install --cask quesmaorg/tap/quesma-shipper`, or the signed
      [quesma-shipper-macos-universal.pkg](https://updates.quesma.dev/download/quesma-shipper-macos-universal.pkg)
-   - Linux: `curl -fsSLO https://raw.githubusercontent.com/QuesmaOrg/quesma-shipper/main/src/packaging/linux/install.sh && sh install.sh`
+   - Linux: `curl -fsSLO https://github.com/QuesmaOrg/quesma-shipper/releases/latest/download/install.sh && sh install.sh`
    - Windows: run [QuesmaShipperSetup-amd64.exe](https://updates.quesma.dev/download/QuesmaShipperSetup-amd64.exe)
      (x64) or [QuesmaShipperSetup-arm64.exe](https://updates.quesma.dev/download/QuesmaShipperSetup-arm64.exe) (Arm)
 

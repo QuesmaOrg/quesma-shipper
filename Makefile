@@ -101,6 +101,9 @@ test-mldsa: ## Verify a disposable Python-signed TUF repository with the shipper
 	@set -e; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	python3 -m venv "$$tmp"; \
 	"$$tmp/bin/python" -m pip install --only-binary=:all: --require-hashes -r $(MODULE)/packaging/common/testdata/mldsa/requirements.txt; \
+	"$$tmp/bin/python" scripts/tuf/test_publish.py; \
+	"$$tmp/bin/python" scripts/tuf/test_publish.py "$$tmp/publisher" "$$(go env GOOS)/$$(go env GOARCH)"; \
+	(cd $(MODULE) && TUF_STAGING_DIR="$$tmp/publisher/repo" go test -tags tufstaging,tufpqc -overlay "$$tmp/publisher/overlay.json" -run '^TestMLDSAPublisher$$' -count=1 ./packaging/common); \
 	cd $(MODULE); export TUF_STAGING_DIR="$$tmp/repos"; \
 	"$$tmp/bin/python" packaging/common/testdata/mldsa/publish.py "$$TUF_STAGING_DIR" "$$(go env GOOS)/$$(go env GOARCH)"; \
 	TUF_STAGING_REPOSITORY=legacy-rsa go test -tags tufstaging -overlay "$$TUF_STAGING_DIR/legacy.overlay.json" -run '^TestMLDSAStaging$$' -count=1 -v ./packaging/common; \

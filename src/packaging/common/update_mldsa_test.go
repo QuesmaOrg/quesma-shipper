@@ -16,6 +16,19 @@ import (
 	"github.com/theupdateframework/go-tuf/v2/metadata"
 )
 
+func TestMLDSAPublisher(t *testing.T) {
+	useStagingRepository(t, os.Getenv("TUF_STAGING_DIR"))
+	result, err := Update(t.Context(), Options{Current: "1.0.0"}, BinaryTarget, func(raw []byte, version string) error {
+		if string(raw) != "publisher staging artifact" || version != "1.0.1-2.222222222222" {
+			return fmt.Errorf("unexpected publisher artifact for %q", version)
+		}
+		return nil
+	})
+	if err != nil || !result.Updated {
+		t.Fatalf("applying the published and refreshed release: result=%+v, err=%v", result, err)
+	}
+}
+
 func TestMLDSAStaging(t *testing.T) {
 	dir := os.Getenv("TUF_STAGING_DIR")
 	if dir == "" {
