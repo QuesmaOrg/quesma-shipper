@@ -1,46 +1,65 @@
-# ML-DSA release keys
+# Generate the ML-DSA release keys
 
-Use Python 3.10+ and the publisher branch. The initial policy uses ML-DSA-65, a separate key for each role, threshold one per role, and a one-year root. The key tool creates new directories, with private PEM files readable only by their owner. Use encrypted storage for those directories and the offline root backup.
+Run these commands from the publisher checkout (`gh pr checkout 202` while the PR is open).
+The ceremony uses Bash, OpenSSL with ML-DSA support, jq and xxd. On macOS, if
+`openssl list -signature-algorithms` does not list ML-DSA-65, use Homebrew’s
+OpenSSL (`brew install openssl@3 jq`, then `export PATH="$(brew --prefix openssl@3)/bin:$PATH"`).
 
-## On the trusted release workstation
+## Generate the three online keys
 
-From the repository root, prepare the pinned wheels and a virtual environment. Pick a fresh work directory outside the checkout.
+Use a trusted workstation and encrypted storage outside the checkout. The script creates
+a fresh output directory and refuses to overwrite an existing one.
 
 ```sh
 umask 077
 work="$HOME/quesma-tuf-ceremony"
-mkdir -m 700 "$work"
-python3 -m venv "$work/venv"
-py="$work/venv/bin/python"
-lock=src/packaging/common/testdata/mldsa/requirements.txt
-"$py" -m pip download --only-binary=:all: --require-hashes -r "$lock" -d "$work/wheels"
-"$py" -m pip install --no-index --find-links "$work/wheels" --only-binary=:all: --require-hashes -r "$lock"
-"$py" scripts/tuf/keys.py online "$work/online"
+mkdir -p "$work"
+bash scripts/tuf/keys.sh online "$work/online"
 ```
 
-Upload the three PEM files directly to the GitHub environment used for release signing. The secret values are the raw PEM contents. Each command reads the file on standard input.
+Already generated keys with the standalone shell helper? Its PEM files and signed public
+root work with this release. Continue from the first step you have left.
+
+## Sign the public root
+
+Confirm the next unused root version in R2 before disconnecting. Use version 2 if the
+latest published root is 1. Disconnect the same laptop, mount your encrypted drive,
+and substitute its real name below. On a dedicated offline machine, bring the script,
+its tools and the three files from `online/public/`.
 
 ```sh
-for role in targets snapshot timestamp; do
-  name=$(printf '%s' "$role" | tr '[:lower:]' '[:upper:]')
-  gh secret set "TUF_MLDSA_${name}_PEM" --repo QuesmaOrg/quesma-shipper \
-    --env tuf-publishing-testing < "$work/online/$role.pem" || break
-done
+offline="/Volumes/YOUR-ENCRYPTED-DRIVE/quesma-root"
+bash scripts/tuf/keys.sh root "$work/online/public" "$offline" 2
+cp "$offline/pqc.root.json" "$work/pqc.root.json"
 ```
 
-## Sign the root offline
+Keep `root.pem` and its encrypted backup offline. Eject the drive before reconnecting.
+The root expires after one year. Keep the key for renewal and for authorizing replacement
+release keys. This command creates the initial trust anchor. A later rotation requires
+the outgoing and incoming root signature thresholds.
 
-The root key authorizes replacements for every release key. Daily builds and metadata refreshes only use the three online keys. You can use the same trusted laptop: disconnect after preparing the tools, mount an encrypted removable drive, and run the root command below with its output directory on that drive. Use the existing virtual environment and `$work/online/public` as the input. Copy the public JSON to the checkout, back up the private key offline, and eject the drive before reconnecting. This assumes the laptop is clean.
+## Configure GitHub and commit the public file
 
-For stronger isolation, use a dedicated offline machine. Transfer the reviewed checkout, the hash-pinned wheels for that machine’s OS, architecture and Python version, and only the three public files from `online/public/`. On that machine run the following, substituting the paths to the transferred files and encrypted storage.
+Set the raw PEM contents as secrets in the release environment. The subshell stops on
+the first failed upload so you can retry it with the same keys.
 
 ```sh
-umask 077
-python3 -m venv /path/to/offline-venv
-py=/path/to/offline-venv/bin/python
-"$py" -m pip install --no-index --find-links /path/to/wheels --only-binary=:all: --require-hashes \
-  -r src/packaging/common/testdata/mldsa/requirements.txt
-"$py" scripts/tuf/keys.py root /path/to/public /path/to/new-offline-key-directory --version 2
+(
+  set -e
+  for role in targets snapshot timestamp; do
+    name=$(printf '%s' "$role" | tr '[:lower:]' '[:upper:]')
+    gh secret set "TUF_MLDSA_${name}_PEM" --repo QuesmaOrg/quesma-shipper \
+      --env tuf-publishing-testing < "$work/online/$role.pem"
+  done
+)
 ```
 
-Version 2 assumes the latest published root is 1. Confirm the latest numbered root in R2 before signing. Keep `root.pem` and its backup offline. Transfer the signed public `pqc.root.json` back to the workstation, place it at `src/packaging/common/roots/pqc.root.json`, and commit that single file to the publisher PR. Check it with `(cd src && go test -tags=tufpqc -run '^TestMLDSATrustAnchor$' ./packaging/common)`. The root command bootstraps the initial trust anchor. Future root rotations require both the outgoing and incoming signature thresholds.
+Copy the signed public JSON into the publisher checkout and verify it with the shipper.
+
+```sh
+cp "$work/pqc.root.json" src/packaging/common/roots/pqc.root.json
+(cd src && go test -tags=tufpqc -run '^TestMLDSATrustAnchor$' ./packaging/common)
+git add -- src/packaging/common/roots/pqc.root.json
+```
+
+Commit that public file to the publisher PR. It is the only ceremony output that goes into Git.
