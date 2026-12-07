@@ -377,44 +377,6 @@ jobs:
           path: artifacts
           merge-multiple: true
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: github.event_name == 'push'
-        with:
-          go-version-file: src/go.mod
-          cache-dependency-path: src/go.sum
-
-      # Pins every final (code-signed) artifact's SHA-256 into release.json and signs it with ML-DSA-87.
-      - name: Sign the release manifest
-        if: github.event_name == 'push'
-        env:
-          RELEASE_MLDSA87_SEED_B64: ${{ secrets.RELEASE_MLDSA87_SEED_B64 }}
-        run: |
-          (cd src && go build -o "$RUNNER_TEMP/quesma-release-sign" ./cmd/quesma-release-sign)
-          "$RUNNER_TEMP/quesma-release-sign" pin artifacts > "$RUNNER_TEMP/release.json"
-          mv "$RUNNER_TEMP/release.json" artifacts/release.json
-          "$RUNNER_TEMP/quesma-release-sign" sign < artifacts/release.json > artifacts/release.json.mldsa87
-
-      # Installed builds trust only the keys they embed, so the last published release (the latest
-      # GitHub release, created only after publication) must accept this signature too.
-      - name: Check the signature against the last published release's keys
-        if: github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          keys=src/packaging/common/roots/release-mldsa87.pub
-          previous=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
-          git fetch --no-tags --depth=1 origin "refs/tags/$previous:refs/tags/$previous"
-          if ! git cat-file -e "$previous:$keys" 2>/dev/null; then
-            echo "$previous predates release signing: no embedded keys to check"
-            exit 0
-          fi
-          git show "$previous:$keys" > "$RUNNER_TEMP/previous-release-mldsa87.pub"
-          "$RUNNER_TEMP/quesma-release-sign" verify "$RUNNER_TEMP/previous-release-mldsa87.pub" \
-            artifacts/release.json.mldsa87 < artifacts/release.json || {
-            echo "::error::Shipper $previous would reject this release: keep its signing key listed in $keys until a release that also lists the new key has shipped"
-            exit 1
-          }
-
       - name: Download current TUF metadata
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}

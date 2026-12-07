@@ -20,7 +20,7 @@ def publish(directory, platform, signers, old_root, rsa, fault_role=None, fault=
         md = Metadata(payload)
         for key in keys:
             md.sign(key, append=True)
-        if payload.type == fault_role and name != "1.root.json":
+        if payload.type == fault_role and name != "1.root.json" and fault != "allow-rsa":
             if fault == "rsa-only":
                 md.sign(rsa)
             elif fault == "missing":
@@ -42,6 +42,8 @@ def publish(directory, platform, signers, old_root, rsa, fault_role=None, fault=
         root = Root(version=version, expires=expires)
         for role, key in signers.items():
             root.add_key((root_key if role == "root" else key).public_key, role)
+        if version == 2 and fault == "allow-rsa":
+            root.add_key(rsa.public_key, fault_role)
         keys = [old_root, root_key] if version == 2 else [old_root]
         write(f"{version}.root.json", root, *keys)
 
@@ -71,7 +73,7 @@ def main():
     old_root = CryptoSigner.generate_mldsa(scheme="ml-dsa-65/1")
     publish(directory / "valid", platform, keys, old_root, rsa)
     for role in roles:
-        for fault in ("missing", "invalid", "rsa-only"):
+        for fault in ("missing", "invalid", "rsa-only", "allow-rsa"):
             publish(directory / f"{role}-{fault}", platform, keys, old_root, rsa, role, fault)
     for fault in ("without-previous", "without-incoming"):
         publish(directory / f"root-{fault}", platform, keys, old_root, rsa, "root", fault)
@@ -80,6 +82,13 @@ def main():
     legacy = dict.fromkeys(roles, rsa)
     legacy["root"] = CryptoSigner.generate_rsa(size=2048)
     publish(directory / "legacy-rsa", platform, legacy, CryptoSigner.generate_rsa(size=2048), rsa)
+
+    # Compile each updater with its repository's public anchor, exactly as for a release build.
+    roots = Path(__file__).resolve().parents[2] / "roots"
+    for channel, embedded, repo in [("legacy", "1.root.json", "legacy-rsa"), ("pqc", "pqc.root.json", "valid")]:
+        generated = directory / repo / "metadata" / "1.root.json"
+        overlay = {"Replace": {str(roots / embedded): str(generated.resolve())}}
+        (directory / f"{channel}.overlay.json").write_text(json.dumps(overlay))
 
 
 if __name__ == "__main__":
