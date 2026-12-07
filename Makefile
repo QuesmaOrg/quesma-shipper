@@ -96,6 +96,16 @@ doctor: ## Check the tools this repository's targets need
 test: ## Run the unit suite
 	cd $(MODULE) && go test $(PKG)
 
+.PHONY: test-mldsa
+test-mldsa: ## Verify a disposable Python-signed TUF repository with the shipper updater
+	@set -e; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	python3 -m venv "$$tmp"; \
+	"$$tmp/bin/python" -m pip install --only-binary=:all: --require-hashes -r $(MODULE)/packaging/common/testdata/mldsa/requirements.txt; \
+	cd $(MODULE); export TUF_STAGING_DIR="$$tmp/repos"; \
+	"$$tmp/bin/python" packaging/common/testdata/mldsa/publish.py "$$TUF_STAGING_DIR" "$$(go env GOOS)/$$(go env GOARCH)"; \
+	TUF_STAGING_REPOSITORY=legacy-rsa go test -tags tufstaging -overlay "$$TUF_STAGING_DIR/legacy.overlay.json" -run '^TestMLDSAStaging$$' -count=1 -v ./packaging/common; \
+	TUF_STAGING_REPOSITORY=mldsa go test -tags tufstaging,tufpqc -overlay "$$TUF_STAGING_DIR/pqc.overlay.json" -run '^(TestMLDSAStaging|TestMLDSATrustAnchor)$$' -count=1 -v ./packaging/common
+
 .PHONY: race
 race: ## Run the unit suite under the race detector
 	cd $(MODULE) && go test -race $(PKG)

@@ -15,7 +15,7 @@ access does not provide a directory listing, so a `404` at the origin or at `/ta
 
 The stable public entry points are:
 
-- `https://updates.quesma.dev/metadata/1.root.json` — the initial offline-signed root of trust.
+- `https://updates.quesma.dev/metadata/1.root.json` — the initial RSA root. Each release embeds its own trusted root.
 - `https://updates.quesma.dev/metadata/timestamp.json` — the current timestamp metadata.
 
 The timestamp identifies the versioned snapshot, the snapshot identifies the versioned targets
@@ -35,6 +35,29 @@ binary's logical name never changes.
 The hash-addressed target URLs are immutable but not stable aliases: a new artifact has a new hash
 and therefore a new URL. They are appropriate for the updater and diagnostics, but not for a
 permanent link in the README.
+
+## Switch self-updates to ML-DSA
+
+The ML-DSA build uses the existing `https://updates.quesma.dev/metadata/` and `/targets/` paths.
+It embeds `src/packaging/common/roots/pqc.root.json` and requires ML-DSA for root, targets,
+snapshot and timestamp. The top-level targets metadata must list both `release.json` and
+the platform artifact. After cutover, existing RSA installations keep running and reject new
+updates. Users install the new package once, directly or through IT.
+
+1. Supply the offline-signed public ML-DSA root. Give it the next unused root version at the
+   existing URL. Run `make test-mldsa` for the disposable cutover test and
+   `cd src && go test -tags=tufpqc ./packaging/common` to check the production trust anchor.
+2. Build the first ML-DSA release and every subsequent release with `GOFLAGS=-tags=tufpqc` in
+   every shipper packaging job, including macOS. Switch publishing, scheduled refresh and root
+   expiry checks to the new keys and root. The current workflow still signs releases with RSA.
+3. Stop the RSA publisher and its scheduled or pending jobs before writing to the same paths.
+   Keep versioned metadata and hash-addressed targets immutable. Upload the new targets and
+   fresh versioned metadata, then publish `timestamp.json` last. An RSA client can first see a
+   verification error as soon as the new numbered root becomes visible.
+4. Update the Linux bootstrap target name and hashes to the released ML-DSA build. Verify the
+   installer links and Homebrew cask, then check that a freshly installed client accepts a
+   higher-version ML-DSA update. Track the production cutover in
+   [issue #201](https://github.com/QuesmaOrg/quesma-shipper/issues/201).
 
 ## Friendly download URLs
 

@@ -78,7 +78,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: src/go.mod
-          cache-dependency-path: src/go.sum
+          cache: false
 
       - name: Build the platform matrix
         run: make dist RELEASE_VERSION=${{ needs.version.outputs.value }}
@@ -238,7 +238,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: src/go.mod
-          cache-dependency-path: src/go.sum
+          cache: false
 
       - uses: apple-actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c # v7.2.0
         id: application-certificate
