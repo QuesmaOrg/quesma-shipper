@@ -16,7 +16,7 @@ import (
 )
 
 func TestAgentSessionPipeline(t *testing.T) {
-	for _, family := range []string{"pi", "opencode", "opencode-v2", "opencode-channel", "hermes"} {
+	for _, family := range []string{"pi", "opencode", "opencode-v2", "opencode-channel", "hermes", "antigravity"} {
 		t.Run(family, func(t *testing.T) {
 			f := newFixture(t)
 			root := filepath.Join(f.home, family)
@@ -36,6 +36,13 @@ func TestAgentSessionPipeline(t *testing.T) {
 				writeFile(t, path, []byte(body))
 				update = func() {
 					writeFile(t, path, []byte(body+`{"type":"message","id":"2","message":{"role":"user","content":"next"}}`+"\n"))
+				}
+			} else if family == "antigravity" {
+				path := filepath.Join(root, "brain", "ed461a89-6958-46fa-968e-63b5375fd1bb", ".system_generated", "logs", "transcript_full.jsonl")
+				body := `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"2026-12-09T12:00:00Z","content":"test@example.com"}` + "\n"
+				writeFile(t, path, []byte(body))
+				update = func() {
+					writeFile(t, path, []byte(body+`{"step_index":1,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"2026-12-09T12:00:05Z","model":"gemini-4-neon-high","input_tokens":10,"output_tokens":5,"cache_read_tokens":0,"content":"next"}`+"\n"))
 				}
 			} else {
 				name := "opencode.db"
@@ -111,7 +118,7 @@ func TestAgentSessionPipeline(t *testing.T) {
 				if !json.Valid([]byte(line)) {
 					t.Fatalf("invalid JSON: %s", line)
 				}
-				if family != "pi" {
+				if family != "pi" && family != "antigravity" {
 					var row map[string]any
 					if err := json.Unmarshal([]byte(line), &row); err != nil {
 						t.Fatal(err)

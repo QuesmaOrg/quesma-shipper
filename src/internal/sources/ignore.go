@@ -62,7 +62,7 @@ const cwdScanBytes = 64 << 10
 func (c *Compiled) RepoFilter() *RepoFilter {
 	home, _ := os.UserHomeDir()
 	f := newRepoFilter(
-		&CWDProbe{From: []string{"claude-code-transcripts", "codex-rollouts", "codex-togetherlink-rollouts", "pi-sessions", "opencode-sessions", "opencode-tool-outputs", "hermes-sessions"}, Fields: []string{"cwd", "payload.cwd", "data.context.cwd"}},
+		&CWDProbe{From: []string{"claude-code-transcripts", "codex-rollouts", "codex-togetherlink-rollouts", "pi-sessions", "opencode-sessions", "opencode-tool-outputs", "hermes-sessions", "antigravity-sessions"}, Fields: []string{"cwd", "payload.cwd", "data.context.cwd"}},
 		true,
 		home)
 	f.anchors = copilotAnchors(f.probe)

@@ -104,6 +104,9 @@ func CompiledExemptions() map[string][]string {
 		"hermes": {
 			"tool_call_id", "tool_calls#json[].id", "tool_calls#json[].call_id", "tool_calls#json[].response_item_id",
 		},
+		"antigravity": {
+			"conversation_id", "parent_conversation_id", "session_key", "parent_session_key", "cwd",
+		},
 		"*": {"timestamp", "version"},
 	}
 }

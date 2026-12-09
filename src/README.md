@@ -92,6 +92,7 @@ The shipper collects more than chat transcripts. Per agent, from the agent's own
 | Pi (experimental) | Native JSONL session trees, messages, usage, branches and tool results | None |
 | OpenCode (experimental) | Per-session JSONL snapshots from `opencode.db` and channel databases such as `opencode-stable.db`: session, message and part records (1.x), or session and `session_message` records (2.x) | None |
 | Hermes (experimental) | Per-session JSONL snapshots of messages and model usage from `state.db`, including named profiles | None |
+| Antigravity (experimental) | Full session transcripts (`brain/*/.system_generated/logs/transcript_full.jsonl`, falling back to `transcript.jsonl`), enriched with workspace and subagent hierarchy metadata from `conversation_summaries.db` | None |
 
 Codex collects its normal store (`$CODEX_HOME` or `~/.codex`) and, independently,
 Together Link's `~/.codex-togetherlink` desktop profile. The latter ships under the
@@ -100,7 +101,7 @@ Together Link's `~/.codex-togetherlink` desktop profile. The latter ships under 
 Pi uses `$PI_CODING_AGENT_SESSION_DIR`, `$PI_CODING_AGENT_DIR/sessions`, or
 `~/.pi/agent/sessions`. OpenCode uses `$XDG_DATA_HOME/opencode` or
 `~/.local/share/opencode`. Hermes uses `$HERMES_HOME` or `~/.hermes`, including
-`profiles/*/state.db`. As with other sources, the first existing root wins; set the corresponding
+`profiles/*/state.db`. Antigravity uses `$ANTIGRAVITY_DATA_DIR` or `~/.gemini/antigravity`. As with other sources, the first existing root wins; set the corresponding
 environment variable in the shipper process or configure `sources[].roots` through
 the control plane for nonstandard locations. For example:
 
