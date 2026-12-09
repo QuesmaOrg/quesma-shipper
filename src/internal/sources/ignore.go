@@ -62,7 +62,7 @@ const cwdScanBytes = 64 << 10
 func (c *Compiled) RepoFilter() *RepoFilter {
 	home, _ := os.UserHomeDir()
 	f := newRepoFilter(
-		&CWDProbe{From: []string{"claude-code-transcripts", "codex-rollouts", "codex-togetherlink-rollouts", "pi-sessions", "opencode-sessions", "opencode-tool-outputs", "hermes-sessions"}, Fields: []string{"cwd", "payload.cwd", "data.context.cwd"}},
+		&CWDProbe{From: []string{"claude-code-transcripts", "codex-rollouts", "codex-togetherlink-rollouts", "pi-sessions", "opencode-sessions", "opencode-tool-outputs", "hermes-sessions", "antigravity-sessions"}, Fields: []string{"cwd", "payload.cwd", "data.context.cwd"}},
 		true,
 		home)
 	f.anchors = copilotAnchors(f.probe)
@@ -92,8 +92,8 @@ func (f *RepoFilter) CWD(src Resolved, c Candidate) string {
 	if c.CWD != "" {
 		return cleanCWD(c.CWD)
 	}
-	// Spill content is tool output, not a source of session attribution.
-	if src.ID == "opencode-tool-outputs" {
+	// Spill content and Antigravity transcripts take workspace attribution only from their session store.
+	if src.ID == "opencode-tool-outputs" || src.ID == "antigravity-sessions" {
 		return ""
 	}
 	key := c.Path

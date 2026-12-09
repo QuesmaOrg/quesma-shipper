@@ -24,6 +24,9 @@ func TestAgentJoinIdsSurvive(t *testing.T) {
 			`{"type":"message","id":2,"role":"assistant","tool_calls":"[{\"id\": \"` + agentCall + `\", \"call_id\": \"` + agentCall + `\", \"response_item_id\": \"fc_` + agentCall + `\", \"type\": \"function\"}]"}`,
 			`{"type":"message","id":3,"role":"tool","tool_call_id":"` + agentCall + `","tool_name":"read_file"}`,
 		},
+		"antigravity": {
+			`{"type":"session_meta","format_version":1,"conversation_id":"ed461a89-6958-46fa-968e-63b5375fd1bb","parent_conversation_id":"65aa534d-da84-446e-bd9b-36052bc5a0af","session_key":"11111111-1111-4111-8111-111111111111","parent_session_key":"22222222-2222-4222-8222-222222222222","cwd":"/work/api"}`,
+		},
 	} {
 		payload := strings.Join(lines, "\n") + "\n"
 		res := scrubJSONL(t, newScrubber(t), family, payload)
@@ -35,9 +38,10 @@ func TestAgentJoinIdsSurvive(t *testing.T) {
 
 func TestAgentExemptFieldsStillMeetThePatternRules(t *testing.T) {
 	for family, line := range map[string]string{
-		"pi":       `{"message":{"role":"toolResult","toolCallId":"` + pat + `"}}`,
-		"opencode": `{"type":"part","data":{"callID":"` + pat + `","content":[{"id":"` + pat + `"}]}}`,
-		"hermes":   `{"tool_calls":"[{\"id\": \"` + pat + `\"}]"}`,
+		"pi":          `{"message":{"role":"toolResult","toolCallId":"` + pat + `"}}`,
+		"opencode":    `{"type":"part","data":{"callID":"` + pat + `","content":[{"id":"` + pat + `"}]}}`,
+		"hermes":      `{"tool_calls":"[{\"id\": \"` + pat + `\"}]"}`,
+		"antigravity": `{"type":"session_meta","conversation_id":"` + pat + `"}`,
 	} {
 		res := scrubJSONL(t, newScrubber(t), family, line+"\n")
 		if strings.Contains(string(res.Out.Bytes()), pat) {
