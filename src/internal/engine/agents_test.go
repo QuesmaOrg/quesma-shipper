@@ -160,6 +160,68 @@ INSERT INTO conversation_summaries VALUES ('` + convID + `','test','[]','','',0,
 	}
 }
 
+func TestAntigravityInvalidWorkspaceDiagnosticOmitsRawMetadataInHeartbeat(t *testing.T) {
+	f := newFixture(t)
+	root := filepath.Join(f.home, "antigravity")
+	convID := "99999999-9999-4999-8999-999999999999"
+	const sentinel = "secret-remote-host-do-not-leak"
+	path := filepath.Join(root, "brain", convID, ".system_generated", "logs", "transcript_full.jsonl")
+	writeFile(t, path, []byte(`{"step_index":0,"type":"USER_INPUT","content":"hi"}`+"\n"))
+
+	db, err := sql.Open("sqlite", filepath.Join(root, "conversation_summaries.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`PRAGMA journal_mode=WAL;
+CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY,title TEXT,workspace_uris TEXT,agent_name TEXT,parent_conversation_id TEXT,nesting_depth INTEGER,source TEXT,project_id TEXT);
+INSERT INTO conversation_summaries VALUES ('` + convID + `','title','["vscode-remote://ssh-remote+` + sentinel + `/private"]','','',0,'','');`); err != nil {
+		t.Fatal(err)
+	}
+
+	catalog, err := sources.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, _ := catalog.Source("antigravity-sessions")
+	o := f.opts()
+	o.Plan.Sources = []sources.Resolved{{Source: spec, Root: root, Enabled: true, SpecFingerprint: sources.SpecFingerprint(spec)}}
+	var hbBytes []byte
+	o.Heartbeat = func(_ context.Context, rep engine.Report) error {
+		hb := engine.Build(engine.Input{
+			OrganizationID: "acme",
+			InstallID:      o.Identity.InstallID.String(),
+			ClientVersion:  o.Client.Version,
+			ConfigVersion:  o.Plan.ConfigVersion,
+			Report:         rep,
+			Now:            o.Now(),
+		})
+		b, err := json.Marshal(hb)
+		if err != nil {
+			return err
+		}
+		hbBytes = b
+		return nil
+	}
+	rep, err := engine.Run(context.Background(), f.store, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Shipped != 0 || len(rep.Sources) != 1 {
+		t.Fatalf("unexpected report: %+v", rep)
+	}
+	src := rep.Sources[0]
+	if src.Health != sources.MatchPresentUnreadable || src.Unreadable != 1 {
+		t.Fatalf("expected unreadable health for invalid workspace URI, got %+v", src)
+	}
+	if !strings.Contains(src.Reason, "unsupported workspace URI") {
+		t.Fatalf("expected fixed diagnostic category, got %q", src.Reason)
+	}
+	if strings.Contains(src.Reason, sentinel) || strings.Contains(string(hbBytes), sentinel) {
+		t.Fatalf("raw workspace URI leaked into diagnostic or heartbeat: reason=%q hb=%s", src.Reason, string(hbBytes))
+	}
+}
+
 // Opt-in: only explicit isolated smoke-test stores, never a developer's default history.
 func TestLiveAgentSessionStores(t *testing.T) {
 	base := os.Getenv("SHIPPER_AGENT_TEST_STORES")

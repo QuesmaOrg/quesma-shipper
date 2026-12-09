@@ -325,11 +325,11 @@ func evaluateAntigravityWorkspace(s sqliteread.AntigravitySummary, found bool) (
 	for _, uri := range s.WorkspaceURIs {
 		p, ok := localPath(uri)
 		if !ok {
-			return nil, "", fmt.Errorf("workspace attribution invalid: unsupported workspace URI %q", uri)
+			return nil, "", errors.New("workspace attribution invalid: unsupported workspace URI")
 		}
 		cleaned := cleanCWD(p)
 		if cleaned == "" {
-			return nil, "", fmt.Errorf("workspace attribution invalid: empty workspace path for URI %q", uri)
+			return nil, "", errors.New("workspace attribution invalid: empty workspace path")
 		}
 		dirs = append(dirs, cleaned)
 	}

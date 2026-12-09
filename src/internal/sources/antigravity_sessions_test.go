@@ -354,6 +354,9 @@ func TestAntigravityWorkspaceAttributionFailClosed(t *testing.T) {
 					t.Fatalf("%s: should defer collection, got health=%s candidates=%d unreadable=%d reason=%q",
 						tc.name, disc.Health, len(disc.Candidates), disc.Unreadable, disc.Reason)
 				}
+				if strings.Contains(disc.Reason, "vscode-remote") || strings.Contains(disc.Reason, "not-a-uri") || strings.Contains(disc.Reason, "{bad") {
+					t.Fatalf("%s: raw workspace metadata leaked into discovery diagnostic: %q", tc.name, disc.Reason)
+				}
 			})
 		}
 
