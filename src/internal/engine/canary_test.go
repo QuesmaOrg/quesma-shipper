@@ -156,10 +156,14 @@ INSERT INTO sessions VALUES ('canary',NULL,'cli','model','/work/api',1,NULL,'tes
 			`INSERT INTO messages VALUES (1,'canary','user',?,NULL,NULL,NULL,1,NULL)`, canaryText())
 	},
 	"antigravity-sessions": func(t *testing.T, home string) {
-		path := filepath.Join(home, ".gemini", "antigravity", "brain", canaryUUID, ".system_generated", "logs", "transcript_full.jsonl")
+		root := filepath.Join(home, ".gemini", "antigravity")
+		path := filepath.Join(root, "brain", canaryUUID, ".system_generated", "logs", "transcript_full.jsonl")
 		writeFile(t, path, []byte(canaryJSONL(func(l string) string {
 			return `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"2026-12-09T12:00:00Z","content":` + jsonString(l) + `}`
 		})))
+		writeSessionCanary(t, filepath.Join(root, "conversation_summaries.db"), `
+CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY,title TEXT,workspace_uris TEXT,agent_name TEXT,parent_conversation_id TEXT,nesting_depth INTEGER,source TEXT,project_id TEXT);`,
+			`INSERT INTO conversation_summaries VALUES ('`+canaryUUID+`',?,'[]','','',0,'','')`, canaryText())
 	},
 	"project-map": func(t *testing.T, home string) {
 		// The transcript fixture supplies the cwd; the remote's userinfo is the planted credential.

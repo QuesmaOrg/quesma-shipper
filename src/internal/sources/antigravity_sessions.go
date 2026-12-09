@@ -14,12 +14,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/QuesmaOrg/quesma-shipper/internal/formats"
 	"github.com/QuesmaOrg/quesma-shipper/internal/platform"
 	"github.com/QuesmaOrg/quesma-shipper/internal/sources/sqliteread"
 )
 
 // antigravitySessions prefers transcript_full.jsonl per conversation and prepends routing metadata
-// from conversation_summaries.db when present, keeping workspace ignore rules enforced before read.
+// from conversation_summaries.db. Collection requires a positive workspace-policy decision from the
+// summary database so .notrajectories opt-outs cannot be bypassed by missing or unreadable metadata.
 type antigravitySessions struct{}
 
 type antigravitySessionMeta struct {
@@ -60,29 +62,13 @@ func (antigravitySessions) Discover(req Request) (Discovery, error) {
 	if err != nil {
 		return d, err
 	}
-	d.Unreadable, d.UnreadableExample, d.UnreadableReason = bad.count, bad.example, bad.reason()
 
 	root, err := filepath.EvalSymlinks(src.Root)
 	if err != nil {
+		d.Unreadable, d.UnreadableExample, d.UnreadableReason = bad.count, bad.example, bad.reason()
 		if d.Unreadable > 0 {
 			d.Health, d.Reason = MatchPresentUnreadable, d.UnreadableReason
 		}
-		return d, nil
-	}
-
-	// Read optional conversation_summaries.db once; fail closed if present and unreadable because
-	// workspace_uris carries .notrajectories ignore targets.
-	summaryDB := sessionDatabase{
-		Path:    filepath.Join(src.Root, "conversation_summaries.db"),
-		RelPath: "conversation_summaries.db",
-		root:    root,
-	}
-	summaries, hasSummaryDB, err := loadAntigravitySummaries(ctx, summaryDB, req.Deny)
-	if err != nil {
-		d.Unreadable++
-		d.UnreadableExample = summaryDB.Path
-		d.UnreadableReason = err.Error()
-		d.Health, d.Reason = MatchPresentUnreadable, d.UnreadableReason
 		return d, nil
 	}
 
@@ -109,6 +95,37 @@ func (antigravitySessions) Discover(req Request) (Discovery, error) {
 	}
 	slices.SortFunc(ordered, func(a, b chosen) int { return cmp.Compare(a.convID, b.convID) })
 
+	if len(ordered) == 0 {
+		d.Unreadable, d.UnreadableExample, d.UnreadableReason = bad.count, bad.example, bad.reason()
+		if d.Unreadable > 0 {
+			d.Health, d.Reason = MatchPresentUnreadable, d.UnreadableReason
+		} else {
+			d.Health, d.Reason = RootPresentNoMatch, "no Antigravity transcripts found"
+		}
+		return d, nil
+	}
+
+	exclude := normalizeGlobs(src.Exclude)
+	summaryDB := sessionDatabase{
+		Path:    filepath.Join(src.Root, "conversation_summaries.db"),
+		RelPath: "conversation_summaries.db",
+		root:    root,
+	}
+	if matchesAny(summaryDB.RelPath, exclude) {
+		bad.note(summaryDB.Path, errors.New("conversation_summaries.db is excluded; workspace attribution unavailable"))
+		d.Unreadable, d.UnreadableExample, d.UnreadableReason = bad.count, bad.example, bad.reason()
+		d.Health, d.Reason = MatchPresentUnreadable, d.UnreadableReason
+		return d, nil
+	}
+
+	summaries, err := loadAntigravitySummaries(ctx, summaryDB, req.Deny)
+	if err != nil {
+		bad.note(summaryDB.Path, err)
+		d.Unreadable, d.UnreadableExample, d.UnreadableReason = bad.count, bad.example, bad.reason()
+		d.Health, d.Reason = MatchPresentUnreadable, d.UnreadableReason
+		return d, nil
+	}
+
 	now := time.Now().UTC()
 	if req.Now != nil {
 		now = req.Now()
@@ -120,31 +137,30 @@ func (antigravitySessions) Discover(req Request) (Discovery, error) {
 		path, err := item.file.checkedPath(req.Deny)
 		if err != nil {
 			if !errors.Is(err, errSessionPathRejected) && !os.IsNotExist(err) {
-				d.Unreadable++
-				d.UnreadableExample, d.UnreadableReason = item.file.Path, err.Error()
+				bad.note(item.file.Path, err)
 			}
 			continue
 		}
 		info, err := os.Lstat(path)
 		if err != nil {
-			d.Unreadable++
-			d.UnreadableExample, d.UnreadableReason = item.file.Path, err.Error()
+			bad.note(item.file.Path, err)
+			continue
+		}
+
+		summary, found := summaries[item.convID]
+		dirs, cwd, err := evaluateAntigravityWorkspace(summary, found)
+		if err != nil {
+			bad.note(item.file.Path, err)
 			continue
 		}
 
 		rel := fmt.Sprintf("brain/%x.jsonl", sha256.Sum256([]byte(item.convID)))
-		summary := summaries[item.convID]
-		dirs := antigravityWorkspaceDirs(summary.WorkspaceURIs)
-		cwd := ""
-		if len(dirs) == 1 {
-			cwd = dirs[0]
-		}
 		if antigravityWorkspaceIgnored(req.Ignore, src, item.file.Path, rel, dirs) {
 			d.Ignored = true
 			continue
 		}
 		if info.Size() > src.MaxFileBytes {
-			d.Oversize = append(d.Oversize, Oversize{RelPath: rel, Size: info.Size(), Limit: src.MaxFileBytes})
+			d.Oversize = append(d.Oversize, Oversize{RelPath: item.file.RelPath, Size: info.Size(), Limit: src.MaxFileBytes})
 			continue
 		}
 
@@ -161,6 +177,9 @@ func (antigravitySessions) Discover(req Request) (Discovery, error) {
 			if err := ctx.Err(); err != nil {
 				return Payload{}, err
 			}
+			if matchesAny(summaryDB.RelPath, exclude) {
+				return Payload{}, errors.New("conversation_summaries.db is excluded; workspace attribution unavailable")
+			}
 			tPath, err := file.checkedPath(req.Deny)
 			if err != nil {
 				return Payload{}, err
@@ -169,19 +188,21 @@ func (antigravitySessions) Discover(req Request) (Discovery, error) {
 			if err != nil {
 				return Payload{}, err
 			}
-			currentSummary := summary
-			if hasSummaryDB {
-				fresh, _, err := loadAntigravitySummaries(ctx, summaryDB, req.Deny)
-				if err != nil {
-					return Payload{}, err
-				}
-				currentSummary = fresh[convID]
-				freshDirs := antigravityWorkspaceDirs(currentSummary.WorkspaceURIs)
-				if !slices.Equal(freshDirs, expectedDirs) {
-					return Payload{}, errors.New("session workspace changed since discovery")
-				}
+			currentSummary, found, err := loadAntigravitySummary(ctx, summaryDB, req.Deny, convID)
+			if err != nil {
+				return Payload{}, err
 			}
-			metaLine, err := marshalAntigravityMeta(convID, currentSummary, cwd)
+			freshDirs, freshCWD, err := evaluateAntigravityWorkspace(currentSummary, found)
+			if err != nil {
+				return Payload{}, err
+			}
+			if !slices.Equal(freshDirs, expectedDirs) {
+				return Payload{}, errors.New("session workspace changed since discovery")
+			}
+			if antigravityWorkspaceIgnored(req.Ignore, src, file.Path, rel, freshDirs) {
+				return Payload{}, errors.New("session workspace ignored since discovery")
+			}
+			metaLine, err := marshalAntigravityMeta(convID, currentSummary, freshCWD)
 			if err != nil {
 				return Payload{}, err
 			}
@@ -199,14 +220,14 @@ func (antigravitySessions) Discover(req Request) (Discovery, error) {
 			if !os.SameFile(before, opened) {
 				return Payload{}, errors.New("transcript changed during open")
 			}
+			if err := validateAntigravityTranscript(raw); err != nil {
+				return Payload{}, err
+			}
 			var buf bytes.Buffer
-			buf.Grow(len(metaLine) + 1 + len(raw) + 1)
+			buf.Grow(len(metaLine) + 1 + len(raw))
 			buf.Write(metaLine)
 			buf.WriteByte('\n')
 			buf.Write(raw)
-			if len(raw) > 0 && raw[len(raw)-1] != '\n' {
-				buf.WriteByte('\n')
-			}
 			if int64(buf.Len()) > src.MaxFileBytes {
 				return Payload{}, fmt.Errorf("session exceeds %d-byte cap", src.MaxFileBytes)
 			}
@@ -219,15 +240,27 @@ func (antigravitySessions) Discover(req Request) (Discovery, error) {
 		d.Candidates = append(d.Candidates, cand)
 	}
 
-	switch {
-	case len(d.Candidates) > 0:
+	d.Unreadable, d.UnreadableExample, d.UnreadableReason = bad.count, bad.example, bad.reason()
+
+	if len(d.Candidates) > 0 {
 		d.Health = Collected
-	case len(d.Oversize) > 0:
-		d.Health = RootPresentNoMatch
-		d.Reason = "all Antigravity transcripts exceeded max_file_bytes"
+		d.Sniff, d.AgentVersion, d.SniffFailures = sniffSample(d.Candidates, src.Sniff)
+		if d.Sniff == SniffUnreadable || d.Sniff == SniffUnexpectedShape {
+			d.Health = MatchPresentUnreadable
+			d.Reason = fmt.Sprintf("shape sniff failed on every one of %d sampled files; last was %s",
+				d.SniffFailures, d.Sniff)
+			d.Candidates = nil
+		}
+		return d, nil
+	}
+
+	switch {
 	case d.Unreadable > 0:
 		d.Health = MatchPresentUnreadable
 		d.Reason = d.UnreadableReason
+	case len(d.Oversize) > 0:
+		d.Health = MatchPresentUnreadable
+		d.Reason = "all Antigravity transcripts exceeded max_file_bytes"
 	case d.Ignored:
 		d.Health = RootPresentNoMatch
 		d.Reason = ignoredReason
@@ -253,31 +286,82 @@ func parseAntigravityTranscriptRel(rel string) (convID string, isFull bool, ok b
 	}
 }
 
-func loadAntigravitySummaries(ctx context.Context, db sessionDatabase, deny *List) (map[string]sqliteread.AntigravitySummary, bool, error) {
+func loadAntigravitySummaries(ctx context.Context, db sessionDatabase, deny *List) (map[string]sqliteread.AntigravitySummary, error) {
 	path, err := db.checkedPath(deny)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return map[string]sqliteread.AntigravitySummary{}, false, nil
+			return nil, errors.New("conversation_summaries.db not found; workspace attribution unavailable")
 		}
-		return nil, false, err
+		return nil, err
 	}
-	summaries, err := sqliteread.ReadAntigravitySummaries(ctx, path)
-	if err != nil {
-		return nil, true, err
-	}
-	return summaries, true, nil
+	return sqliteread.ReadAntigravitySummaries(ctx, path)
 }
 
-func antigravityWorkspaceDirs(uris []string) []string {
-	var dirs []string
-	for _, uri := range uris {
-		if p, ok := localPath(uri); ok {
-			if cleaned := cleanCWD(p); cleaned != "" {
-				dirs = append(dirs, cleaned)
-			}
+func loadAntigravitySummary(ctx context.Context, db sessionDatabase, deny *List, convID string) (sqliteread.AntigravitySummary, bool, error) {
+	path, err := db.checkedPath(deny)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return sqliteread.AntigravitySummary{}, false, errors.New("conversation_summaries.db not found; workspace attribution unavailable")
 		}
+		return sqliteread.AntigravitySummary{}, false, err
 	}
-	return dirs
+	return sqliteread.ReadAntigravitySummary(ctx, path, convID)
+}
+
+// evaluateAntigravityWorkspace requires a positive workspace-policy decision before collection.
+// An explicit empty JSON array ("[]") represents a workspace-free conversation; a missing row,
+// missing/malformed workspace_uris column, or any unresolvable URI defers collection.
+func evaluateAntigravityWorkspace(s sqliteread.AntigravitySummary, found bool) (dirs []string, cwd string, err error) {
+	if !found {
+		return nil, "", errors.New("workspace attribution unavailable: no summary row for conversation")
+	}
+	if !s.WorkspaceURIsValid {
+		return nil, "", errors.New("workspace attribution invalid: missing or malformed workspace_uris")
+	}
+	if len(s.WorkspaceURIs) == 0 {
+		return nil, "", nil
+	}
+	dirs = make([]string, 0, len(s.WorkspaceURIs))
+	for _, uri := range s.WorkspaceURIs {
+		p, ok := localPath(uri)
+		if !ok {
+			return nil, "", fmt.Errorf("workspace attribution invalid: unsupported workspace URI %q", uri)
+		}
+		cleaned := cleanCWD(p)
+		if cleaned == "" {
+			return nil, "", fmt.Errorf("workspace attribution invalid: empty workspace path for URI %q", uri)
+		}
+		dirs = append(dirs, cleaned)
+	}
+	slices.Sort(dirs)
+	dirs = slices.Compact(dirs)
+	if len(dirs) == 1 {
+		cwd = dirs[0]
+	}
+	return dirs, cwd, nil
+}
+
+// validateAntigravityTranscript preserves the scrubber's format guarantees for the native body
+// before prepending session_meta (which starts with '{' and would otherwise mask byte-0 magic
+// headers). A torn final JSONL line after a valid record is accepted and kept byte-exact.
+func validateAntigravityTranscript(raw []byte) error {
+	if kind := formats.OpaqueKind(raw); kind != "" {
+		return fmt.Errorf("scrub refused: %s payload", kind)
+	}
+	if bytes.IndexByte(raw, 0) >= 0 {
+		return errors.New("unsupported native transcript: binary NUL byte")
+	}
+	rest := bytes.TrimLeft(raw, " \t\r\n")
+	if len(rest) == 0 {
+		return nil
+	}
+	line, _, _ := bytes.Cut(rest, []byte{'\n'})
+	line = bytes.TrimRight(line, "\r")
+	var rec map[string]json.RawMessage
+	if err := json.Unmarshal(line, &rec); err != nil || rec == nil {
+		return errors.New("unsupported native transcript: first record is not a JSON object")
+	}
+	return nil
 }
 
 func antigravityWorkspaceIgnored(ignore *RepoFilter, src Resolved, path, rel string, dirs []string) bool {

@@ -92,8 +92,8 @@ func (f *RepoFilter) CWD(src Resolved, c Candidate) string {
 	if c.CWD != "" {
 		return cleanCWD(c.CWD)
 	}
-	// Spill content is tool output, not a source of session attribution.
-	if src.ID == "opencode-tool-outputs" {
+	// Spill content and Antigravity transcripts take workspace attribution only from their session store.
+	if src.ID == "opencode-tool-outputs" || src.ID == "antigravity-sessions" {
 		return ""
 	}
 	key := c.Path

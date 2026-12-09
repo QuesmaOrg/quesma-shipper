@@ -254,7 +254,7 @@ func (s *Scrubber) Scrub(payload []byte, hint Hint) (Result, error) {
 }
 
 func (s *Scrubber) scrub(payload []byte, hint Hint, first bool) (Result, error) {
-	if kind := opaqueKind(payload); first && kind != "" {
+	if kind := formats.OpaqueKind(payload); first && kind != "" {
 		return Result{}, fmt.Errorf("scrub refused: %s payload", kind)
 	}
 	started := time.Now()
@@ -344,38 +344,6 @@ func (s *Scrubber) scrub(payload []byte, hint Hint, first bool) (Result, error) 
 }
 
 const viaScrubber = "scrubber"
-
-// opaqueKind names a payload the scanners cannot see into by its magic header: a compressed or
-// database file. Every text pattern passes such bytes untouched, so scrubbing them would report a
-// clean ledger over content nothing read.
-func opaqueKind(payload []byte) string {
-	switch {
-	case bytes.HasPrefix(payload, []byte{0x28, 0xb5, 0x2f, 0xfd}):
-		return "zstd"
-	case bytes.HasPrefix(payload, []byte{0x1f, 0x8b}):
-		return "gzip"
-	case bytes.HasPrefix(payload, []byte("PK\x03\x04")), bytes.HasPrefix(payload, []byte("PK\x05\x06")),
-		bytes.HasPrefix(payload, []byte("PK\x07\x08")):
-		return "zip"
-	case isBzip2(payload):
-		return "bzip2"
-	case bytes.HasPrefix(payload, []byte("\xfd7zXZ\x00")):
-		return "xz"
-	case bytes.HasPrefix(payload, []byte("SQLite format 3\x00")):
-		return "sqlite"
-	}
-	return ""
-}
-
-// isBzip2 wants the block or end-of-stream magic after "BZh<level>", so text that merely starts
-// with "BZh" is not refused.
-func isBzip2(p []byte) bool {
-	if len(p) < 10 || !bytes.HasPrefix(p, []byte("BZh")) || p[3] < '1' || p[3] > '9' {
-		return false
-	}
-	return bytes.Equal(p[4:10], []byte("\x31\x41\x59\x26\x53\x59")) ||
-		bytes.Equal(p[4:10], []byte("\x17\x72\x45\x38\x50\x90"))
-}
 
 // scrubRawText scans a payload that is not JSON, or failed to parse, with the pattern
 // packs and structural rewriters only. Heuristics are deliberately absent: with no field

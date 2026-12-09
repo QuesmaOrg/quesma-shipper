@@ -38,9 +38,20 @@ func TestAgentSessionPipeline(t *testing.T) {
 					writeFile(t, path, []byte(body+`{"type":"message","id":"2","message":{"role":"user","content":"next"}}`+"\n"))
 				}
 			} else if family == "antigravity" {
-				path := filepath.Join(root, "brain", "ed461a89-6958-46fa-968e-63b5375fd1bb", ".system_generated", "logs", "transcript_full.jsonl")
+				convID := "ed461a89-6958-46fa-968e-63b5375fd1bb"
+				path := filepath.Join(root, "brain", convID, ".system_generated", "logs", "transcript_full.jsonl")
 				body := `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"2026-12-09T12:00:00Z","content":"test@example.com"}` + "\n"
 				writeFile(t, path, []byte(body))
+				db, err := sql.Open("sqlite", filepath.Join(root, "conversation_summaries.db"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer db.Close()
+				if _, err := db.Exec(`PRAGMA journal_mode=WAL;
+CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY,title TEXT,workspace_uris TEXT,agent_name TEXT,parent_conversation_id TEXT,nesting_depth INTEGER,source TEXT,project_id TEXT);
+INSERT INTO conversation_summaries VALUES ('` + convID + `','test','[]','','',0,'','');`); err != nil {
+					t.Fatal(err)
+				}
 				update = func() {
 					writeFile(t, path, []byte(body+`{"step_index":1,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"2026-12-09T12:00:05Z","model":"gemini-4-neon-high","input_tokens":10,"output_tokens":5,"cache_read_tokens":0,"content":"next"}`+"\n"))
 				}
