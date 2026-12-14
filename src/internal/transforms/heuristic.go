@@ -453,7 +453,7 @@ func isPlaceholderValue(v string) bool {
 	if len(v) == 0 {
 		return true
 	}
-	if v[0] == '$' || (v[0] == '<' && v[len(v)-1] == '>') {
+	if isEnvReference(v) || (v[0] == '<' && v[len(v)-1] == '>') {
 		return true
 	}
 	switch strings.ToLower(v) {
@@ -461,6 +461,25 @@ func isPlaceholderValue(v string) bool {
 		return true
 	}
 	return false
+}
+
+// isEnvReference reports whether v is only a reference to an upper-case variable, $NAME or
+// ${NAME (the value run stops at '}'). A password that merely starts with '$' is not one.
+func isEnvReference(v string) bool {
+	name, ok := strings.CutPrefix(v, "$")
+	if !ok {
+		return false
+	}
+	name = strings.TrimSuffix(strings.TrimPrefix(name, "{"), "}")
+	if name == "" || name[0] >= '0' && name[0] <= '9' {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		if c := name[i]; !(c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_') {
+			return false
+		}
+	}
+	return true
 }
 
 // MatchesKeyName reports whether a JSON key itself names a secret, in which case the

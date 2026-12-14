@@ -96,16 +96,17 @@ func (c *ValueScan) candidates(kind fusedKind) []Span {
 
 // walk is the fused pass: one traversal producing all three candidate lists, each in its own
 // scanner's order. The unit is a maximal \w run because each rule is stated in runs: PESEL an
-// all-digit run of eleven bytes, IBAN a whole upper-alnum run of 15-34 shaped AANN, card-pan a run
-// starting on a digit but spanning separators (see scanCardPANFrom).
+// all-digit run of eleven bytes, IBAN a run starting AANN and spanning single spaces (see
+// scanIBANFrom), card-pan a run starting on a digit but spanning separators (see scanCardPANFrom).
+// IBAN keeps a candidate at every start, overlapping ones too: Rule.checked picks among them, so
+// a word such as `pg16` cannot hide the IBAN after it.
 func (c *ValueScan) walk() {
 	c.pesel = c.pesel[:0]
 	c.iban = c.iban[:0]
 	c.pan = c.pan[:0]
 
 	value := c.value
-	// Cursors reproduce FindAll's non-overlap for shapes that span separators.
-	ibanCursor := 0
+	// The cursor reproduces FindAll's non-overlap for card-pan: a match consumes its bytes.
 	panCursor := 0
 
 	for i := 0; i < len(value); {
@@ -128,14 +129,13 @@ func (c *ValueScan) walk() {
 		if acc&piiDigit != 0 && n == 11 {
 			c.pesel = append(c.pesel, Span{Start: start, End: i})
 		}
-		if start >= ibanCursor && n >= 4 &&
+		if n >= 4 &&
 			first&piiLetter != 0 &&
 			piiClass[value[start+1]]&piiLetter != 0 &&
 			piiClass[value[start+2]]&piiDigit != 0 &&
 			piiClass[value[start+3]]&piiDigit != 0 {
 			if end, ok := scanIBANFrom(value, start); ok {
 				c.iban = append(c.iban, Span{Start: start, End: end})
-				ibanCursor = end
 			}
 		}
 		if first&piiDigit != 0 && start >= panCursor {

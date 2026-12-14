@@ -386,7 +386,10 @@ func looksLikeJSONBytes(b []byte) bool {
 
 func (s *Scrubber) tryWalkWholeJSON(payload []byte, family string, res *Result, scan *packs.ValueScan, walker *jsonWalker) (bool, error) {
 	walker.reset(s, family, scan, payload)
+	// The raw-text scan this replaces read the numbers too: {"card": 4111111111111111} must not ship.
+	walker.scanNumbers = true
 	walkErr := walker.walkLine()
+	walker.scanNumbers = false
 	if errors.Is(walkErr, errEmbeddedEdit) {
 		return false, fmt.Errorf("scrub engine: %w", walkErr)
 	}

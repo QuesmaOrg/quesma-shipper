@@ -593,7 +593,9 @@ func TestNonJSONLValidJSONIsWalkedAsJSON(t *testing.T) {
 		`    "MY_API_KEY": "plain-secret-value",` + "\n" +
 		`    "Authorization": "Bearer ` + highEntropy + `",` + "\n" +
 		`    "CUSTOM_VAR": "` + highEntropy + `"` + "\n" +
-		"  }\n}\n"
+		"  },\n" +
+		`  "card": 4111111111111111` + "\n" +
+		"}\n"
 
 	res, err := s.Scrub([]byte(payload), transforms.Hint{Family: "claude-code", JSONL: false})
 	if err != nil {
@@ -606,7 +608,7 @@ func TestNonJSONLValidJSONIsWalkedAsJSON(t *testing.T) {
 	if !json.Valid(res.Out.Bytes()) {
 		t.Fatalf("scrubbed JSON is invalid:\n%s", out)
 	}
-	for _, leaked := range []string{"plain-secret-value", highEntropy} {
+	for _, leaked := range []string{"plain-secret-value", highEntropy, "4111111111111111"} {
 		if strings.Contains(out, leaked) {
 			t.Errorf("secret %q survived in non-JSONL JSON:\n%s", leaked, out)
 		}
@@ -625,6 +627,7 @@ func TestRawTextKeyNameMatchesQuotedBareAndSingleQuoted(t *testing.T) {
 		{`DB_PASSWORD='single-quoted-pass'`, "single-quoted-pass"},
 		{`token: plain-token-value`, "plain-token-value"},
 		{`x-api-key: plain-header-key`, "plain-header-key"},
+		{`DB_PASSWORD=$ummer2024x`, "$ummer2024x"},
 	}
 	for _, tc := range redact {
 		res, err := s.Scrub([]byte(tc.in), transforms.Hint{Family: "claude-code", JSONL: false})
@@ -649,6 +652,7 @@ func TestRawTextKeyNameMatchesQuotedBareAndSingleQuoted(t *testing.T) {
 		`token := bearerToken(r)`,
 		`if password == "expected" {`,
 		`API_KEY=$API_KEY`,
+		`API_KEY=${API_KEY}`,
 		`token=<token>`,
 		`secret: false`,
 		`password: null`,
