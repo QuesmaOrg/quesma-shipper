@@ -485,6 +485,8 @@ func walkGlobs(src Resolved, deny *List, ignore *RepoFilter) ([]Candidate, []Ove
 		root = resolved
 	}
 
+	snapshots := newSnapshotDenier(root, deny)
+
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			// A permission denial deep in a store must not abort the walk; what could not be read is counted.
@@ -533,6 +535,9 @@ func walkGlobs(src Resolved, deny *List, ignore *RepoFilter) ([]Candidate, []Ove
 				if denied, _ := deny.MatchPair(named, resolveName(named)); denied {
 					return nil
 				}
+			}
+			if snapshots.denied(rel) {
+				return nil
 			}
 		}
 
