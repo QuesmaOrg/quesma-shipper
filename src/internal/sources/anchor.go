@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/url"
-	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -37,121 +36,6 @@ func copilotAnchors(probe *CWDProbe) map[string]sessionAnchor {
 	}
 }
 
-func cursorAnchors(home string) map[string]sessionAnchor {
-	project := sessionAnchor{depth: 1, read: cursorProjectDir(home)}
-	return map[string]sessionAnchor{
-		"cursor-transcripts":   project,
-		"cursor-agent-outputs": project,
-	}
-}
-
-// cursorProjectDir resolves Cursor's encoded ~/.cursor/projects/<slug> directory back to its real
-// path on disk by matching slug prefixes against existing directory entries.
-func cursorProjectDir(home string) func(string) ([]string, bool) {
-	homeClean := cleanCWD(home)
-	homeSlug := cursorSlugOf(homeClean)
-	return func(dir string) ([]string, bool) {
-		slug := filepath.Base(dir)
-		if slug == "" || slug == "." || slug == string(filepath.Separator) {
-			return nil, true
-		}
-		if homeClean != "" && homeSlug != "" {
-			if slug == homeSlug {
-				return []string{homeClean}, true
-			}
-			if rest, ok := strings.CutPrefix(slug, homeSlug+"-"); ok {
-				if resolved := resolveCursorSlug(homeClean, rest, 0); resolved != "" {
-					return []string{resolved}, true
-				}
-			}
-		}
-		if runtime.GOOS == "windows" && len(slug) >= 3 && slug[1] == '-' && ((slug[0] >= 'a' && slug[0] <= 'z') || (slug[0] >= 'A' && slug[0] <= 'Z')) {
-			driveRoot := strings.ToUpper(slug[:1]) + `:\`
-			if resolved := resolveCursorSlug(driveRoot, slug[2:], 0); resolved != "" {
-				return []string{resolved}, true
-			}
-		}
-		if runtime.GOOS != "windows" {
-			if resolved := resolveCursorSlug("/", slug, 0); resolved != "" {
-				return []string{resolved}, true
-			}
-		}
-		return nil, true
-	}
-}
-
-func cursorSlugOf(p string) string {
-	if p == "" {
-		return ""
-	}
-	s := filepath.ToSlash(filepath.Clean(p))
-	s = strings.TrimPrefix(s, "/")
-	if len(s) >= 2 && s[1] == ':' {
-		s = s[:1] + s[2:]
-	}
-	return foldCursorSegment(s)
-}
-
-func foldCursorSegment(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
-			b.WriteByte(c)
-		} else {
-			b.WriteByte('-')
-		}
-	}
-	return b.String()
-}
-
-func resolveCursorSlug(base, rest string, depth int) string {
-	if rest == "" {
-		return base
-	}
-	if depth >= 32 {
-		return ""
-	}
-	entries, err := os.ReadDir(base)
-	if err != nil {
-		return ""
-	}
-	// Prefer longer matching directory names so hyphenated folder names beat shorter prefixes.
-	type match struct {
-		name string
-		rest string
-	}
-	var matches []match
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		folded := foldCursorSegment(e.Name())
-		if folded == "" {
-			continue
-		}
-		if folded == rest {
-			return filepath.Join(base, e.Name())
-		}
-		if next, ok := strings.CutPrefix(rest, folded+"-"); ok && next != "" {
-			matches = append(matches, match{name: e.Name(), rest: next})
-		}
-	}
-	slices.SortFunc(matches, func(a, b match) int {
-		return len(b.name) - len(a.name)
-	})
-	for i, m := range matches {
-		if i >= 8 {
-			break
-		}
-		if resolved := resolveCursorSlug(filepath.Join(base, m.name), m.rest, depth+1); resolved != "" {
-			return resolved
-		}
-	}
-	return ""
-}
-
 func (f *RepoFilter) anchoredDirs(src Resolved, c Candidate, a sessionAnchor) []string {
 	parts := strings.Split(filepath.ToSlash(c.RelPath), "/")
 	if len(parts) <= a.depth || slices.Contains(parts[:a.depth], "..") {
@@ -162,11 +46,7 @@ func (f *RepoFilter) anchoredDirs(src Resolved, c Candidate, a sessionAnchor) []
 	if dirs, hit := f.anchored[key]; hit {
 		return dirs
 	}
-	target := dir
-	if a.file != "" {
-		target = filepath.Join(dir, a.file)
-	}
-	found, final := a.read(target)
+	found, final := a.read(filepath.Join(dir, a.file))
 	var dirs []string
 	for _, d := range found {
 		if d = cleanCWD(d); d != "" {

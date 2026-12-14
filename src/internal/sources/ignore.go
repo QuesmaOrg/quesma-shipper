@@ -36,13 +36,10 @@ type RepoFilter struct {
 	// repos caches each repository by common git dir, so its worktrees read its config once.
 	repos map[string]*formats.Repository
 
-	// anchors names the sources whose files take their folders from an anchor file or encoded
-	// project directory, and anchored caches those folders; see anchor.go.
+	// anchors names the Copilot sources whose files take their folders from one anchor file per
+	// directory, and anchored caches those folders; see anchor.go.
 	anchors  map[string]sessionAnchor
 	anchored map[string][]string
-
-	// sessionCWDs caches Claude session-id -> cwd lookups for file-history and todos artifacts.
-	sessionCWDs map[string]string
 }
 
 // gitScope is the checkout containing a working directory, the repository's main checkout and
@@ -65,18 +62,15 @@ const cwdScanBytes = 64 << 10
 func (c *Compiled) RepoFilter() *RepoFilter {
 	home, _ := os.UserHomeDir()
 	f := newRepoFilter(
-		&CWDProbe{From: []string{"claude-code-transcripts", "claude-code-context", "codex-rollouts", "codex-togetherlink-rollouts", "pi-sessions", "opencode-sessions", "opencode-tool-outputs", "hermes-sessions", "antigravity-sessions"}, Fields: []string{"cwd", "payload.cwd", "data.context.cwd"}},
+		&CWDProbe{From: []string{"claude-code-transcripts", "codex-rollouts", "codex-togetherlink-rollouts", "pi-sessions", "opencode-sessions", "opencode-tool-outputs", "hermes-sessions", "antigravity-sessions"}, Fields: []string{"cwd", "payload.cwd", "data.context.cwd"}},
 		true,
 		home)
 	f.anchors = copilotAnchors(f.probe)
-	for id, anchor := range cursorAnchors(home) {
-		f.anchors[id] = anchor
-	}
 	return f
 }
 
 func newRepoFilter(probe *CWDProbe, git bool, home string) *RepoFilter {
-	return &RepoFilter{probe: probe, git: git, home: home, cwds: map[string]string{}, scopes: map[string]gitScope{}, repos: map[string]*formats.Repository{}, anchored: map[string][]string{}, sessionCWDs: map[string]string{}}
+	return &RepoFilter{probe: probe, git: git, home: home, cwds: map[string]string{}, scopes: map[string]gitScope{}, repos: map[string]*formats.Repository{}, anchored: map[string][]string{}}
 }
 
 // CWD is the working directory a candidate's session ran in, or "" when none was found,
@@ -102,15 +96,9 @@ func (f *RepoFilter) CWD(src Resolved, c Candidate) string {
 	if src.ID == "opencode-tool-outputs" || src.ID == "antigravity-sessions" {
 		return ""
 	}
-	if src.ID == "claude-code-context" {
-		if sid := claudeSessionIDFromRel(c.RelPath); sid != "" {
-			return f.claudeSessionCWD(src.Root, sid)
-		}
-	}
 	key := c.Path
-	projDir := projectDirOf(c.RelPath)
-	if projDir != "" {
-		key = src.Root + "\x00" + projDir
+	if dir := projectDirOf(c.RelPath); dir != "" {
+		key = src.Root + "\x00" + dir
 		if cwd, hit := f.cwds[key]; hit {
 			return cwd
 		}
@@ -121,9 +109,6 @@ func (f *RepoFilter) CWD(src Resolved, c Candidate) string {
 	cwd := ""
 	if p, ok := probeCWD(c.Path, f.probe); ok {
 		cwd = cleanCWD(p)
-	} else if projDir != "" {
-		// Sidecars and memory files can sort before any session JSONL; probe sibling transcripts.
-		cwd = f.probeProjectDirCWD(filepath.Join(src.Root, "projects", projDir))
 	}
 	if cwd != "" {
 		f.cwds[key] = cwd
@@ -256,17 +241,7 @@ func (f *RepoFilter) Match(src Resolved, c Candidate) bool {
 // Track deliberately never removes an ancestor's marker: that one may govern other
 // repositories too, so lifting it is a decision to make where the file is.
 func (f *RepoFilter) Untrack(dir string) error {
-	p := MarkerPath(dir)
-	file, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if err == nil {
-		return file.Close()
-	}
-	if os.IsExist(err) {
-		if info, lerr := os.Lstat(p); lerr == nil && info.Mode().IsRegular() {
-			return nil
-		}
-	}
-	return err
+	return os.WriteFile(MarkerPath(dir), nil, 0o644)
 }
 
 func (f *RepoFilter) Track(dir string) error {
@@ -285,68 +260,6 @@ func projectDirOf(rel string) string {
 			return parts[i+1]
 		}
 	}
-	return ""
-}
-
-func (f *RepoFilter) probeProjectDirCWD(dir string) string {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return ""
-	}
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
-			continue
-		}
-		if p, ok := probeCWD(filepath.Join(dir, e.Name()), f.probe); ok {
-			if cwd := cleanCWD(p); cwd != "" {
-				return cwd
-			}
-		}
-	}
-	return ""
-}
-
-// claudeSessionIDFromRel extracts the session UUID from file-history/<sid>/... or todos/<sid>[-...].json.
-func claudeSessionIDFromRel(rel string) string {
-	parts := strings.Split(filepath.ToSlash(rel), "/")
-	if len(parts) >= 3 && parts[0] == "file-history" && parts[1] != "" && parts[1] != ".." {
-		return parts[1]
-	}
-	if len(parts) == 2 && parts[0] == "todos" {
-		name := strings.TrimSuffix(parts[1], ".json")
-		if len(name) >= 36 && name[8] == '-' && name[13] == '-' && name[18] == '-' && name[23] == '-' {
-			return name[:36]
-		}
-	}
-	return ""
-}
-
-func (f *RepoFilter) claudeSessionCWD(root, sessionID string) string {
-	key := root + "\x00" + sessionID
-	if cwd, hit := f.sessionCWDs[key]; hit {
-		return cwd
-	}
-	entries, err := os.ReadDir(filepath.Join(root, "projects"))
-	if err != nil {
-		f.sessionCWDs[key] = ""
-		return ""
-	}
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		p := filepath.Join(root, "projects", e.Name(), sessionID+".jsonl")
-		if _, err := os.Lstat(p); err != nil {
-			continue
-		}
-		if raw, ok := probeCWD(p, f.probe); ok {
-			if cwd := cleanCWD(raw); cwd != "" {
-				f.sessionCWDs[key] = cwd
-				return cwd
-			}
-		}
-	}
-	f.sessionCWDs[key] = ""
 	return ""
 }
 
