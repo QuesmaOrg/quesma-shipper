@@ -96,6 +96,15 @@ type Rule struct {
 	// candidates out of a ValueScan the caller filled once for the whole ladder.
 	fused fusedKind
 
+	// Separator-spanning checksum rules retry shorter separator-bounded prefixes down to minLen.
+	trimSeps string
+	minLen   int
+
+	// rescan rules match at every word start, not only where the last match ended: a rejected
+	// span leaves the starts inside it to be tried, and an accepted one resumes at its resolved
+	// end. Their candidates overlap, and checked picks among them left to right.
+	rescan bool
+
 	// anchor is the literal entry point built from the corpus keywords, nil when the rule
 	// cannot anchor. It decides where the regex is asked, never what the answer is.
 	anchor *anchorScan
@@ -108,13 +117,16 @@ type candidateScanner func(value string) []Span
 // The one registry of scanners, one entry per name: a fused kind reads its candidates out of
 // the shared walk, and only a rule with no slot there carries its own byte walk.
 var scanners = map[string]struct {
-	fn    candidateScanner
-	fused fusedKind
+	fn       candidateScanner
+	fused    fusedKind
+	trimSeps string
+	minLen   int
+	rescan   bool
 }{
-	"card-pan": {nil, fusedCardPAN},
-	"iban":     {nil, fusedIBAN},
-	"pesel":    {nil, fusedPESEL},
-	"email":    {scanEmail, fusedNone},
+	"card-pan": {nil, fusedCardPAN, " -", 13, false},
+	"iban":     {nil, fusedIBAN, " ", 15, true},
+	"pesel":    {nil, fusedPESEL, "", 0, false},
+	"email":    {scanEmail, fusedNone, "", 0, false},
 }
 
 // RuleID names the rule, for engine wiring and error messages.
@@ -152,20 +164,45 @@ func (r *Rule) MatchScannedIn(value string, scan *ValueScan) []Span {
 }
 
 // checked drops the candidates their guard or checksum rejects, in place, and stamps the
-// survivors. A rejected candidate still consumed its bytes, as FindAll commits them.
+// survivors. A rejected candidate still consumed its bytes, as FindAll commits them, except in
+// a rescan rule, where only an accepted one does, up to its resolved end.
 func (r *Rule) checked(found []Span, value string) []Span {
 	out := found[:0]
+	cursor := 0
 	for _, s := range found {
-		if !r.accepts(value, s.Start, s.End) {
+		if r.rescan && s.Start < cursor {
 			continue
 		}
+		end, ok := r.resolve(value, s.Start, s.End)
+		if !ok {
+			continue
+		}
+		s.End = end
 		s.RuleID = r.id
 		out = append(out, s)
+		cursor = end
 	}
 	if len(out) == 0 {
 		return nil
 	}
 	return out
+}
+
+// resolve validates [start, end) and, when configured, retries shorter separator-bounded
+// prefixes so a trailing CVV, expiry or word cannot mask a valid identifier.
+func (r *Rule) resolve(value string, start, end int) (int, bool) {
+	if r.accepts(value, start, end) {
+		return end, true
+	}
+	if r.trimSeps == "" {
+		return 0, false
+	}
+	for k := end - 1; k >= start+r.minLen; k-- {
+		if strings.IndexByte(r.trimSeps, value[k]) >= 0 && r.accepts(value, start, k) {
+			return k, true
+		}
+	}
+	return 0, false
 }
 
 // The one statement of the guard-then-checksum policy: both filtered paths decide through
@@ -183,10 +220,29 @@ func (r *Rule) accepts(value string, start, end int) bool {
 // matchSweep hands the whole value to the regex engine, and is the reference the two fast
 // paths are held to: the tests replay each against it over adversarial input.
 func (r *Rule) matchSweep(value string) []Span {
+	if r.rescan {
+		return r.checked(r.wordStartMatches(value), value)
+	}
 	var out []Span
 	for _, loc := range r.re.FindAllStringSubmatchIndex(value, -1) {
 		if s, ok := r.span(value, loc); ok {
 			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// wordStartMatches is the regex's match at each word start, overlapping ones included: the
+// reference for a rescan rule's candidates. Where value[pos-1] is not a word byte, \b at the
+// start of value[pos:] says what it says in value.
+func (r *Rule) wordStartMatches(value string) []Span {
+	var out []Span
+	for pos := 0; pos < len(value); pos++ {
+		if !isWordByte(value[pos]) || pos > 0 && isWordByte(value[pos-1]) {
+			continue
+		}
+		if loc := r.re.FindStringIndex(value[pos:]); loc != nil && loc[0] == 0 {
+			out = append(out, Span{Start: pos, End: pos + loc[1]})
 		}
 	}
 	return out
@@ -242,7 +298,8 @@ func (r *Rule) span(value string, loc []int) (Span, bool) {
 	if r.capture > 0 && len(loc) > 2*r.capture+1 && loc[2*r.capture] >= 0 {
 		start, end = loc[2*r.capture], loc[2*r.capture+1]
 	}
-	if !r.accepts(value, start, end) {
+	end, ok := r.resolve(value, start, end)
+	if !ok {
 		return Span{}, false
 	}
 	return Span{Start: start, End: end, RuleID: r.id}, true
@@ -339,6 +396,9 @@ func compileSpec(pack string, spec ruleSpec) (*Rule, error) {
 		}
 		r.hand = sc.fn
 		r.fused = sc.fused
+		r.trimSeps = sc.trimSeps
+		r.minLen = sc.minLen
+		r.rescan = sc.rescan
 		// No anchor for a rule that never runs its regex: it would be dead state.
 		return r, nil
 	}

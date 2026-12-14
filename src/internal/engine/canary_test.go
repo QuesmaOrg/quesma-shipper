@@ -111,9 +111,7 @@ var canaryFixtures = map[string]func(t *testing.T, home string){
 	},
 	"claude-code-settings": func(t *testing.T, home string) {
 		root := filepath.Join(home, ".claude")
-		// Without the bearer line: a bare "Bearer <token>" JSON value is a known pre-existing gap (whole-JSON walk), a follow-up.
-		settings := slices.DeleteFunc(canaryLines(), func(l string) bool { return strings.HasPrefix(l, "Authorization: Bearer ") })
-		writeFile(t, filepath.Join(root, "settings.json"), []byte(`{"env":`+jsonObject(settings)+`}`+"\n"))
+		writeFile(t, filepath.Join(root, "settings.json"), []byte(`{"env":`+jsonObject(canaryLines())+`}`+"\n"))
 		writeFile(t, filepath.Join(root, "CLAUDE.md"), []byte("# Global\n\n"+canaryText()))
 	},
 	"codex-rollouts": func(t *testing.T, home string) {
