@@ -383,23 +383,43 @@ func newKeyNameMatcher(names []string) *keyNameMatcher {
 		if rest, ok := strings.CutPrefix(n, "*"); ok {
 			literal = rest
 			configured[i].suffix = true
-			alts = append(alts, `[A-Za-z0-9_]*`+regexp.QuoteMeta(rest))
+			if bare, ok := strings.CutPrefix(rest, "_"); ok && bare != "" {
+				// Allow both prefixed (MY_API_KEY) and bare (API_KEY, api-key) forms.
+				barePat := strings.ReplaceAll(regexp.QuoteMeta(bare), "_", "[_-]")
+				alts = append(alts, `(?:[A-Za-z0-9_]+_)?`+barePat)
+				if !isASCII(bare) {
+					unfiltered = true
+				} else {
+					low := strings.ToLower(bare)
+					stems = append(stems, low)
+					if hyphen := strings.ReplaceAll(low, "_", "-"); hyphen != low {
+						stems = append(stems, hyphen)
+					}
+				}
+			} else {
+				alts = append(alts, `[A-Za-z0-9_]*`+regexp.QuoteMeta(rest))
+				if rest == "" || !isASCII(rest) {
+					unfiltered = true
+				} else {
+					stems = append(stems, strings.ToLower(rest))
+				}
+			}
 		} else {
 			alts = append(alts, regexp.QuoteMeta(n))
+			if literal == "" || !isASCII(literal) {
+				unfiltered = true
+			} else {
+				stems = append(stems, strings.ToLower(literal))
+			}
 		}
 		configured[i].upper = strings.ToUpper(literal)
-		if literal == "" || !isASCII(literal) {
-			unfiltered = true
-			continue
-		}
-		stems = append(stems, strings.ToLower(literal))
 	}
 	if unfiltered || len(stems) == 0 {
 		stems = nil
 	}
-	// NAME=value, NAME: value, NAME = "value"; the value run stops at whitespace,
-	// quotes and separators so one redaction cannot swallow a whole line.
-	pattern := `(?i)\b(?:` + strings.Join(alts, "|") + `)\b\s*[:=]\s*"?([^\s"',;)]+)"?`
+	// Matches NAME=val, NAME: val, "NAME": "val", 'NAME': 'val'; group 1 is the operator so
+	// MatchScannedIn can reject comparison/declaration operators (==, :=).
+	pattern := `(?i)\b(?:` + strings.Join(alts, "|") + `)\b["']?\s*([:=])\s*["']?([^\s"',;)}\]]+)["']?`
 	return &keyNameMatcher{re: regexp.MustCompile(pattern), names: configured, stems: stems}
 }
 
@@ -408,14 +428,39 @@ func (m *keyNameMatcher) RuleID() string { return "key-name" }
 // MatchScannedIn ignores the shared PII walk: this matcher has no candidate shape in it
 // to collect.
 func (m *keyNameMatcher) MatchScannedIn(value string, _ *packs.ValueScan) []Span {
+	if strings.IndexByte(value, '=') < 0 && strings.IndexByte(value, ':') < 0 {
+		return nil
+	}
 	var out []Span
 	for _, loc := range m.re.FindAllStringSubmatchIndex(value, -1) {
-		if len(loc) < 4 || loc[2] < 0 {
+		if len(loc) < 6 || loc[4] < 0 {
 			continue
 		}
-		out = append(out, Span{Start: loc[2], End: loc[3], RuleID: m.RuleID()})
+		// Reject := and == so code comparisons/declarations are not treated as assignments.
+		if loc[3] < len(value) && value[loc[3]] == '=' {
+			continue
+		}
+		val := value[loc[4]:loc[5]]
+		if isSentinel(val) || isPlaceholderValue(val) {
+			continue
+		}
+		out = append(out, Span{Start: loc[4], End: loc[5], RuleID: m.RuleID()})
 	}
 	return out
+}
+
+func isPlaceholderValue(v string) bool {
+	if len(v) == 0 {
+		return true
+	}
+	if v[0] == '$' || (v[0] == '<' && v[len(v)-1] == '>') {
+		return true
+	}
+	switch strings.ToLower(v) {
+	case "true", "false", "null", "nil", "none", "undefined":
+		return true
+	}
+	return false
 }
 
 // MatchesKeyName reports whether a JSON key itself names a secret, in which case the

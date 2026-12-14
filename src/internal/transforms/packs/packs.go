@@ -96,6 +96,10 @@ type Rule struct {
 	// candidates out of a ValueScan the caller filled once for the whole ladder.
 	fused fusedKind
 
+	// Separator-spanning checksum rules retry shorter separator-bounded prefixes down to minLen.
+	trimSeps string
+	minLen   int
+
 	// anchor is the literal entry point built from the corpus keywords, nil when the rule
 	// cannot anchor. It decides where the regex is asked, never what the answer is.
 	anchor *anchorScan
@@ -108,13 +112,15 @@ type candidateScanner func(value string) []Span
 // The one registry of scanners, one entry per name: a fused kind reads its candidates out of
 // the shared walk, and only a rule with no slot there carries its own byte walk.
 var scanners = map[string]struct {
-	fn    candidateScanner
-	fused fusedKind
+	fn       candidateScanner
+	fused    fusedKind
+	trimSeps string
+	minLen   int
 }{
-	"card-pan": {nil, fusedCardPAN},
-	"iban":     {nil, fusedIBAN},
-	"pesel":    {nil, fusedPESEL},
-	"email":    {scanEmail, fusedNone},
+	"card-pan": {nil, fusedCardPAN, " -", 13},
+	"iban":     {nil, fusedIBAN, " ", 15},
+	"pesel":    {nil, fusedPESEL, "", 0},
+	"email":    {scanEmail, fusedNone, "", 0},
 }
 
 // RuleID names the rule, for engine wiring and error messages.
@@ -156,9 +162,11 @@ func (r *Rule) MatchScannedIn(value string, scan *ValueScan) []Span {
 func (r *Rule) checked(found []Span, value string) []Span {
 	out := found[:0]
 	for _, s := range found {
-		if !r.accepts(value, s.Start, s.End) {
+		end, ok := r.resolve(value, s.Start, s.End)
+		if !ok {
 			continue
 		}
+		s.End = end
 		s.RuleID = r.id
 		out = append(out, s)
 	}
@@ -166,6 +174,23 @@ func (r *Rule) checked(found []Span, value string) []Span {
 		return nil
 	}
 	return out
+}
+
+// resolve validates [start, end) and, when configured, retries shorter separator-bounded
+// prefixes so a trailing CVV, expiry or word cannot mask a valid identifier.
+func (r *Rule) resolve(value string, start, end int) (int, bool) {
+	if r.accepts(value, start, end) {
+		return end, true
+	}
+	if r.trimSeps == "" {
+		return 0, false
+	}
+	for k := end - 1; k >= start+r.minLen; k-- {
+		if strings.IndexByte(r.trimSeps, value[k]) >= 0 && r.accepts(value, start, k) {
+			return k, true
+		}
+	}
+	return 0, false
 }
 
 // The one statement of the guard-then-checksum policy: both filtered paths decide through
@@ -242,7 +267,8 @@ func (r *Rule) span(value string, loc []int) (Span, bool) {
 	if r.capture > 0 && len(loc) > 2*r.capture+1 && loc[2*r.capture] >= 0 {
 		start, end = loc[2*r.capture], loc[2*r.capture+1]
 	}
-	if !r.accepts(value, start, end) {
+	end, ok := r.resolve(value, start, end)
+	if !ok {
 		return Span{}, false
 	}
 	return Span{Start: start, End: end, RuleID: r.id}, true
@@ -339,6 +365,8 @@ func compileSpec(pack string, spec ruleSpec) (*Rule, error) {
 		}
 		r.hand = sc.fn
 		r.fused = sc.fused
+		r.trimSeps = sc.trimSeps
+		r.minLen = sc.minLen
 		// No anchor for a rule that never runs its regex: it would be dead state.
 		return r, nil
 	}

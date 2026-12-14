@@ -584,3 +584,102 @@ func TestTheScrubberKeepsItsWorstCase(t *testing.T) {
 		t.Errorf("slowest scrub is attributed to %d bytes, want %d", n, len(big))
 	}
 }
+
+func TestNonJSONLValidJSONIsWalkedAsJSON(t *testing.T) {
+	s := newScrubber(t)
+	highEntropy := "k9Px2mQ7vL4nR8tW1zY6bC3fH5jS0eAu"
+	payload := "{\n" +
+		`  "env": {` + "\n" +
+		`    "MY_API_KEY": "plain-secret-value",` + "\n" +
+		`    "Authorization": "Bearer ` + highEntropy + `",` + "\n" +
+		`    "CUSTOM_VAR": "` + highEntropy + `"` + "\n" +
+		"  }\n}\n"
+
+	res, err := s.Scrub([]byte(payload), transforms.Hint{Family: "claude-code", JSONL: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(res.Out.Bytes())
+	if res.ScanMode != transforms.ScanModeDecodedJSON || res.LinesParsed != 1 {
+		t.Fatalf("expected decoded_json_values with 1 parsed doc, got %s (%d)", res.ScanMode, res.LinesParsed)
+	}
+	if !json.Valid(res.Out.Bytes()) {
+		t.Fatalf("scrubbed JSON is invalid:\n%s", out)
+	}
+	for _, leaked := range []string{"plain-secret-value", highEntropy} {
+		if strings.Contains(out, leaked) {
+			t.Errorf("secret %q survived in non-JSONL JSON:\n%s", leaked, out)
+		}
+	}
+}
+
+func TestRawTextKeyNameMatchesQuotedBareAndSingleQuoted(t *testing.T) {
+	s := newScrubber(t)
+
+	redact := []struct{ in, secret string }{
+		{`{"API_KEY": "plain-api-secret", "torn":`, "plain-api-secret"},
+		{`{"password": "hunter2", "torn":`, "hunter2"},
+		{`API_KEY=plain-env-value`, "plain-env-value"},
+		{`password=hunter2`, "hunter2"},
+		{`secret='correct-horse-battery'`, "correct-horse-battery"},
+		{`DB_PASSWORD='single-quoted-pass'`, "single-quoted-pass"},
+		{`token: plain-token-value`, "plain-token-value"},
+		{`x-api-key: plain-header-key`, "plain-header-key"},
+	}
+	for _, tc := range redact {
+		res, err := s.Scrub([]byte(tc.in), transforms.Hint{Family: "claude-code", JSONL: false})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := string(res.Out.Bytes())
+		if strings.Contains(out, tc.secret) {
+			t.Errorf("secret %q survived in %q -> %q", tc.secret, tc.in, out)
+		}
+		// Raw-text redaction must remain idempotent on a second pass.
+		res2, err := s.Scrub(res.Out.Bytes(), transforms.Hint{Family: "claude-code", JSONL: false})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(res2.Out.Bytes()) != out || res2.BytesRedacted != 0 {
+			t.Errorf("second pass altered raw-text output for %q: %q (%d redacted)", tc.in, res2.Out.Bytes(), res2.BytesRedacted)
+		}
+	}
+
+	keep := []string{
+		`token := bearerToken(r)`,
+		`if password == "expected" {`,
+		`API_KEY=$API_KEY`,
+		`token=<token>`,
+		`secret: false`,
+		`password: null`,
+		`token=undefined`,
+	}
+	for _, line := range keep {
+		res, err := s.Scrub([]byte(line), transforms.Hint{Family: "claude-code", JSONL: false})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(res.Out.Bytes()); got != line {
+			t.Errorf("non-secret expression %q was redacted to %q (%v)", line, got, res.RuleHits)
+		}
+	}
+}
+
+func TestJSONLFallbackPreservesMultiLinePEMAndPrettyJSON(t *testing.T) {
+	s := newScrubber(t)
+
+	pem := "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA3x2n\n-----END RSA PRIVATE KEY-----\n"
+	res := scrubJSONL(t, s, "claude-code", pem)
+	if strings.Contains(string(res.Out.Bytes()), "MIIEowIBAAKCAQEA3x2n") {
+		t.Fatalf("multi-line PEM key survived JSONL fallback:\n%s", res.Out.Bytes())
+	}
+	if res.RuleHits["private-key-block"] != 1 {
+		t.Fatalf("expected private-key-block hit, got %v", res.RuleHits)
+	}
+
+	pretty := "{\n  \"toolUseId\": \"toolu_01\",\n  \"env\": {\n    \"CUSTOM_SECRET\": \"plainval\"\n  }\n}\n"
+	res = scrubJSONL(t, s, "claude-code", pretty)
+	if res.ScanMode != transforms.ScanModeDecodedJSON || strings.Contains(string(res.Out.Bytes()), "plainval") {
+		t.Fatalf("pretty-printed JSON under JSONL hint was not walked:\nmode=%s out=%s", res.ScanMode, res.Out.Bytes())
+	}
+}

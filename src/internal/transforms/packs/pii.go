@@ -9,10 +9,10 @@ import "fmt"
 // The byte classes the three shapes are stated in, one bit each so a run's classes
 // accumulate with an AND: a bit survives exactly when every byte in the run carried it.
 const (
-	piiWord  = 1 << iota // [0-9A-Za-z_], Go's \w and so the whole of what \b looks at
-	piiDigit             // [0-9]
-	piiUpper             // [0-9A-Z], the IBAN body alphabet
-	piiAlpha             // [A-Z], the IBAN country prefix
+	piiWord   = 1 << iota // [0-9A-Za-z_], Go's \w and so the whole of what \b looks at
+	piiDigit              // [0-9]
+	piiAlnum              // [0-9A-Za-z], the IBAN body alphabet
+	piiLetter             // [A-Za-z], the IBAN country prefix
 )
 
 // piiClass packs those classes one byte per input byte, so a walk does one table load per
@@ -21,10 +21,10 @@ var piiClass = func() (t [256]uint8) {
 	for c := 0; c < 256; c++ {
 		switch {
 		case c >= '0' && c <= '9':
-			t[c] = piiWord | piiDigit | piiUpper
-		case c >= 'A' && c <= 'Z':
-			t[c] = piiWord | piiUpper | piiAlpha
-		case c >= 'a' && c <= 'z', c == '_':
+			t[c] = piiWord | piiDigit | piiAlnum
+		case c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z':
+			t[c] = piiWord | piiAlnum | piiLetter
+		case c == '_':
 			t[c] = piiWord
 		}
 	}
@@ -39,6 +39,12 @@ const panMaxDigits = 19
 
 // panMinReps is the pattern's lower repetition bound; a span holds at least 13 digits.
 const panMinReps = 12
+
+// IBAN body bounds after the four-character country+check prefix: 15-34 alnum total.
+const (
+	ibanMinBody = 11
+	ibanMaxBody = 30
+)
 
 // fusedKind names the rule a fused candidate list belongs to; fusedNone matches on its own.
 type fusedKind uint8
@@ -98,7 +104,8 @@ func (c *ValueScan) walk() {
 	c.pan = c.pan[:0]
 
 	value := c.value
-	// panCursor reproduces FindAll's non-overlap for card-pan: a match consumes its bytes.
+	// Cursors reproduce FindAll's non-overlap for shapes that span separators.
+	ibanCursor := 0
 	panCursor := 0
 
 	for i := 0; i < len(value); {
@@ -121,12 +128,15 @@ func (c *ValueScan) walk() {
 		if acc&piiDigit != 0 && n == 11 {
 			c.pesel = append(c.pesel, Span{Start: start, End: i})
 		}
-		if acc&piiUpper != 0 && n >= 15 && n <= 34 &&
-			first&piiAlpha != 0 &&
-			piiClass[value[start+1]]&piiAlpha != 0 &&
+		if start >= ibanCursor && n >= 4 &&
+			first&piiLetter != 0 &&
+			piiClass[value[start+1]]&piiLetter != 0 &&
 			piiClass[value[start+2]]&piiDigit != 0 &&
 			piiClass[value[start+3]]&piiDigit != 0 {
-			c.iban = append(c.iban, Span{Start: start, End: i})
+			if end, ok := scanIBANFrom(value, start); ok {
+				c.iban = append(c.iban, Span{Start: start, End: end})
+				ibanCursor = end
+			}
 		}
 		if first&piiDigit != 0 && start >= panCursor {
 			if end, ok := scanCardPANFrom(value, start); ok {
@@ -135,6 +145,36 @@ func (c *ValueScan) walk() {
 			}
 		}
 	}
+}
+
+// scanIBANFrom returns the end of `\b[A-Za-z]{2}[0-9]{2}(?: ?[A-Za-z0-9]){11,30}\b`
+// starting at a verified AANN prefix on \b.
+func scanIBANFrom(value string, start int) (int, bool) {
+	var chain [ibanMaxBody]int
+	n := 0
+	for p := start + 3; n < ibanMaxBody; {
+		if p+1 < len(value) && piiClass[value[p+1]]&piiAlnum != 0 {
+			p++
+			chain[n] = p
+			n++
+			continue
+		}
+		if p+2 < len(value) && value[p+1] == ' ' && piiClass[value[p+2]]&piiAlnum != 0 {
+			p += 2
+			chain[n] = p
+			n++
+			continue
+		}
+		break
+	}
+	for reps := n - 1; reps >= ibanMinBody-1; reps-- {
+		end := chain[reps] + 1
+		if end < len(value) && piiClass[value[end]]&piiWord != 0 {
+			continue
+		}
+		return end, true
+	}
+	return 0, false
 }
 
 // scanCardPANFrom returns the end of the match `\b(?:[0-9][ -]?){12,18}[0-9]\b` makes starting at
