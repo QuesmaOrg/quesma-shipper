@@ -11,10 +11,22 @@ import (
 // directory where possible so redaction and the canonical object key use the same value. Exported
 // so doctor previews with the same derivation a real run uses.
 func UsernameFromStateDir(stateDir string) string {
+	var homeDir, login string
+	if u, err := user.Current(); err == nil {
+		homeDir, login = u.HomeDir, u.Username
+	}
+	return usernameFrom(stateDir, homeDir, login)
+}
+
+// usernameFrom is UsernameFromStateDir with the current user passed in; an empty login means
+// user.Current failed.
+func usernameFrom(stateDir, homeDir, login string) string {
 	normState := path.Clean(strings.ReplaceAll(stateDir, `\`, "/"))
-	u, err := user.Current()
-	if err == nil && u.HomeDir != "" && withinHomeDir(normState, u.HomeDir) {
-		return stripDomain(u.Username)
+	// Within the home directory, the name is its last segment, spelled as on disk: that is what the
+	// paths being redacted contain. The login can differ (CORP\alice or alice@corp.com with home
+	// alice, AliceSmith with home alices, a case change on Windows) and would then match nothing.
+	if homeDir != "" && withinHomeDir(normState, homeDir) {
+		return path.Base(path.Clean(strings.ReplaceAll(homeDir, `\`, "/")))
 	}
 	// Synthetic or non-local home-shaped path: prefer the segment immediately before a standard
 	// state root (.local, Library, AppData) so nested homes like /home/corp/alice yield "alice".
@@ -29,8 +41,8 @@ func UsernameFromStateDir(stateDir string) string {
 			return segments[i+1]
 		}
 	}
-	if err == nil {
-		return stripDomain(u.Username)
+	if login != "" {
+		return stripDomain(login)
 	}
 	return ""
 }

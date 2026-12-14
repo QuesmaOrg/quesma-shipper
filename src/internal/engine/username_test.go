@@ -17,3 +17,23 @@ func TestUsernameFromStateDirHandlesNestedHomes(t *testing.T) {
 		}
 	}
 }
+
+// Inside the home directory the folder name wins over the login, which paths need not contain.
+func TestUsernameFromHomeDirUsesTheFolderName(t *testing.T) {
+	for _, tc := range []struct {
+		stateDir, homeDir, login, want string
+	}{
+		{"/home/alice/.local/state/trajectory-shipper", "/home/alice", "alice@corp.com", "alice"},
+		{"/home/corp/alice/.local/state/trajectory-shipper", "/home/corp/alice", `CORP\alice`, "alice"},
+		{`C:\Users\alices\AppData\Local\Quesma Shipper`, `C:\Users\alices`, `AzureAD\AliceSmith`, "alices"},
+		{"/Users/Alice/Library/Application Support/quesma-shipper", "/Users/Alice", "alice", "Alice"},
+		// Outside the home directory: the path's own home segment, then the login.
+		{"/home/bob/.local/state/trajectory-shipper", "/home/alice", "alice", "bob"},
+		{"/var/lib/quesma-shipper", "/home/alice", `CORP\alice`, "alice"},
+		{"/var/lib/quesma-shipper", "", "", ""},
+	} {
+		if got := usernameFrom(tc.stateDir, tc.homeDir, tc.login); got != tc.want {
+			t.Errorf("usernameFrom(%q, %q, %q) = %q, want %q", tc.stateDir, tc.homeDir, tc.login, got, tc.want)
+		}
+	}
+}
