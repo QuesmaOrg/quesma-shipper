@@ -358,8 +358,20 @@ data "aws_iam_policy_document" "etl_readers" {
   statement {
     sid           = "EtlReadersNothingElse"
     effect        = "Deny"
-    actions       = ["s3:GetObject"]
+    actions       = ["s3:GetObject", "s3:GetObjectVersion*"]
     not_resources = local.etl_readable_objects
+
+    principals {
+      type        = "AWS"
+      identifiers = var.etl_reader_role_arns
+    }
+  }
+
+  statement {
+    sid       = "EtlReadersNoVersions"
+    effect    = "Deny"
+    actions   = ["s3:ListBucketVersions"]
+    resources = [aws_s3_bucket.fleet.arn]
 
     principals {
       type        = "AWS"
