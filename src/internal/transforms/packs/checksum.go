@@ -155,31 +155,48 @@ var ibanCountryLen = func() (t [26][26]uint8) {
 	return t
 }()
 
-// ibanValid implements the ISO 13616 country-length and mod-97 checks.
+// ibanValid implements the ISO 13616 grouping, uniform-case, country-length, and mod-97 checks.
 func ibanValid(s string) bool {
 	var v [34]byte
 	n := 0
 	bbanDigits := 0
+	hasUpper, hasLower := false, false
+	spaced := false
+	groupLen := 0
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		if c == ' ' {
+			// Spaced IBANs use ISO 13616 four-character groups before the final group.
+			if groupLen != 4 {
+				return false
+			}
+			spaced = true
+			groupLen = 0
 			continue
 		}
 		if c >= 'a' && c <= 'z' {
+			hasLower = true
 			c -= 'a' - 'A'
+		} else if c >= 'A' && c <= 'Z' {
+			hasUpper = true
+		} else if c < '0' || c > '9' {
+			return false
+		}
+		if hasUpper && hasLower {
+			return false
 		}
 		if n >= len(v) {
 			return false
 		}
-		if c >= '0' && c <= '9' {
-			if n >= 4 {
-				bbanDigits++
-			}
-		} else if c < 'A' || c > 'Z' {
-			return false
+		if c >= '0' && c <= '9' && n >= 4 {
+			bbanDigits++
 		}
 		v[n] = c
 		n++
+		groupLen++
+	}
+	if spaced && (groupLen < 1 || groupLen > 4) {
+		return false
 	}
 	if n < 15 || v[0] < 'A' || v[0] > 'Z' || v[1] < 'A' || v[1] > 'Z' || bbanDigits < 2 {
 		return false

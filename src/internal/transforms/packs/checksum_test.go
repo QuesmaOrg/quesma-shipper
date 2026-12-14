@@ -176,6 +176,8 @@ func TestIBANMatchesSpacedAndLowercaseAndRejectsProse(t *testing.T) {
 		"DE89 3704 0044 0532 0130 01",
 		"XX00 1234 5678 9012 3456",
 		"DE8937040044053201300099",
+		"dE89370400440532013000",
+		"DE89 37040044 0532013000",
 	}
 	for _, text := range notIBAN {
 		if got := iban.MatchScanned(text); len(got) != 0 {
