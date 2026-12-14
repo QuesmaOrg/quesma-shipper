@@ -153,8 +153,8 @@ func (m *Manager) ImportMetadata(ctx context.Context, rows []metadataImportRow, 
 		result := metadataImportResult{Row: i + 1, Hostname: row.Hostname, Candidates: byHost[key]}
 		switch {
 		case row.InstallID != "":
-			if byID[row.InstallID] {
-				result.InstallID = row.InstallID
+			if canonical, err := uuidParse(row.InstallID); err == nil && byID[canonical] {
+				result.InstallID = canonical
 			} else {
 				result.Status, result.Message = "unmatched", "Selected install does not belong to this organization"
 			}

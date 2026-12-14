@@ -162,9 +162,7 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "install_id is not a UUID", http.StatusBadRequest)
 		return
 	}
-	if parsedID.String() != strings.ToLower(req.InstallID) {
-		req.InstallID = parsedID.String()
-	}
+	req.InstallID = parsedID.String()
 	if _, err := parseRecipient(req.AgeRecipient); err != nil {
 		http.Error(w, "age_recipient does not parse as an age recipient", http.StatusBadRequest)
 		return
@@ -245,10 +243,12 @@ func (s *Server) deviceAuth(preamble string, next authenticatedHandler) http.Han
 			}
 		}
 		org, orgErr := deviceOrganization(org)
-		if _, err := uuid.Parse(installID); err != nil || signature == "" || orgErr != nil {
+		parsedID, idErr := uuid.Parse(installID)
+		if idErr != nil || signature == "" || orgErr != nil {
 			http.Error(w, "invalid Shipper-Device authorization", http.StatusUnauthorized)
 			return
 		}
+		installID = parsedID.String()
 		scoped, _ := s.manager.ForOrganization(org)
 		rec, err := scoped.LoadActiveInstall(r.Context(), installID)
 		if errors.Is(err, ErrUnknownInstall) {

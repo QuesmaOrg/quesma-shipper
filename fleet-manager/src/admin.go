@@ -115,10 +115,11 @@ func (m *Manager) ListInstalls(ctx context.Context) ([]InstallRecord, error) {
 }
 
 func (m *Manager) RevokeGrant(ctx context.Context, id string) error {
-	if _, err := uuidParse(id); err != nil {
+	canonical, err := uuidParse(id)
+	if err != nil {
 		return errors.New("grant id is not a UUID")
 	}
-	key := grantKey(m.org, id)
+	key := grantKey(m.org, canonical)
 	rec, version, err := getRecord[GrantRecord](ctx, m.store, key)
 	if err != nil {
 		return err
@@ -172,10 +173,11 @@ func (m *Manager) RevokePartnerCredential(ctx context.Context) error {
 }
 
 func (m *Manager) RevokeInvite(ctx context.Context, id string) error {
-	if _, err := uuidParse(id); err != nil {
+	canonical, err := uuidParse(id)
+	if err != nil {
 		return errors.New("invite id is not a UUID")
 	}
-	key := inviteKey(m.org, id)
+	key := inviteKey(m.org, canonical)
 	rec, version, err := getRecord[InviteRecord](ctx, m.store, key)
 	if err != nil {
 		return err
@@ -189,10 +191,11 @@ func (m *Manager) RevokeInvite(ctx context.Context, id string) error {
 }
 
 func (m *Manager) RevokeInstall(ctx context.Context, id string) error {
-	if _, err := uuidParse(id); err != nil {
+	canonical, err := uuidParse(id)
+	if err != nil {
 		return errors.New("install id is not a UUID")
 	}
-	key := installKey(m.org, id)
+	key := installKey(m.org, canonical)
 	rec, version, err := getRecord[InstallRecord](ctx, m.store, key)
 	if err != nil {
 		return err
@@ -206,10 +209,11 @@ func (m *Manager) RevokeInstall(ctx context.Context, id string) error {
 }
 
 func (m *Manager) ReleaseInvite(ctx context.Context, id string) error {
-	if _, err := uuidParse(id); err != nil {
+	canonical, err := uuidParse(id)
+	if err != nil {
 		return errors.New("invite id is not a UUID")
 	}
-	key := inviteKey(m.org, id)
+	key := inviteKey(m.org, canonical)
 	rec, version, err := getRecord[InviteRecord](ctx, m.store, key)
 	if err != nil {
 		return err
