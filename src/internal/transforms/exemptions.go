@@ -107,6 +107,8 @@ func CompiledExemptions() map[string][]string {
 		"antigravity": {
 			"conversation_id", "parent_conversation_id", "session_key", "parent_session_key", "cwd",
 		},
-		"*": {"timestamp", "version"},
+		// The untracked-folder record's random id: 32 hex characters, the record's only name for its folder.
+		"shipper": {"id"},
+		"*":       {"timestamp", "version"},
 	}
 }

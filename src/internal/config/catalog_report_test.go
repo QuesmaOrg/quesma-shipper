@@ -97,3 +97,24 @@ func TestCatalogReportListsEveryRulePackAndSupportedFeatures(t *testing.T) {
 		t.Errorf("features %#v, want additive source exclusions", report.Features)
 	}
 }
+
+// The shipper's own record source has no root. The wire requires the list, so it is reported
+// empty and never null, and the source carries no globs or cap for a control plane to adjust.
+func TestCatalogReportCarriesTheRootlessRecordSource(t *testing.T) {
+	report := catalogReport(t)
+	i := slices.IndexFunc(report.Sources, func(s config.CatalogSource) bool { return s.ID == "shipper-untracked" })
+	if i < 0 {
+		t.Fatal("the report has no shipper-untracked source")
+	}
+	s := report.Sources[i]
+	if s.Family != "shipper" || s.FamilyName != "Quesma Shipper" || s.ArtifactClass != "context" || !s.Enabled || s.Description == "" {
+		t.Errorf("reported as %+v", s)
+	}
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(raw, []byte(`"enabled":true,"roots":[]}`)) {
+		t.Errorf("want an empty roots list and nothing after it: %s", raw)
+	}
+}

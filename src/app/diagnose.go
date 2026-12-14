@@ -59,8 +59,9 @@ func Diagnose(ctx context.Context, build Build, verbose bool) *Report {
 	}
 	doc, docErr := engine.Peek(paths.StateDir)
 	registry := sources.NewRegistry()
-	trackFilter := eff.Catalog.RepoFilter()
-	var probes []sourceProbe
+	// A ledger that cannot be loaded remembers no folder; the local state row says it is unreadable.
+	trackFilter := eff.Catalog.RepoFilter(doc.Untracked)
+	var probes, agentProbes []sourceProbe
 	for _, src := range eff.Sources {
 		pr := sourceProbe{src: src}
 		if src.Enabled {
@@ -77,9 +78,13 @@ func Diagnose(ctx context.Context, build Build, verbose bool) *Report {
 			}
 		}
 		probes = append(probes, pr)
+		// The shipper's own record is not an agent: among them it would read "not installed".
+		if src.ID != sources.UntrackedSourceID {
+			agentProbes = append(agentProbes, pr)
+		}
 	}
 	now := time.Now()
-	agents, agentsCollecting, filesFound := agentRows(probes, familyNames(eff.Catalog), loadLastUpload(paths.StateDir), now, verbose)
+	agents, agentsCollecting, filesFound := agentRows(agentProbes, familyNames(eff.Catalog), loadLastUpload(paths.StateDir), now, verbose)
 	rep.AgentsCollecting, rep.FilesFound = agentsCollecting, filesFound
 
 	var shipping []Row

@@ -126,7 +126,7 @@ func TestTogetherLinkProfileRespectsRepositoryMarkers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	filter := catalog.RepoFilter()
+	filter := catalog.RepoFilter(nil)
 	home := t.TempDir()
 	root := filepath.Join(home, ".codex-togetherlink")
 	spec, ok := catalog.Source("codex-togetherlink-rollouts")
@@ -371,7 +371,7 @@ func TestCatalogRepoFilterReadsGit(t *testing.T) {
 
 	root := t.TempDir()
 	writeSession(t, filepath.Join(root, "projects/p-wt/s.jsonl"), wt)
-	f := catalog.RepoFilter()
+	f := catalog.RepoFilter(nil)
 	if got := f.RepoDir(Resolved{Source: Source{ID: "claude-code-transcripts"}, Root: root}, candidateFor(root, "projects/p-wt/s.jsonl")); got != repo {
 		t.Errorf("RepoDir = %q, want %q", got, repo)
 	}

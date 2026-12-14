@@ -123,6 +123,9 @@ type SourceOutcome struct {
 	UnreadableReason  string
 	Files             []FileOutcome
 
+	// Held counts files kept back because the folder their session ran in could not be established.
+	Held int
+
 	// Enrich counters. A mismatch loses that window's DB-side fields until the join is fixed; a skip does not.
 	Enriched        int
 	EnrichSkipped   int
