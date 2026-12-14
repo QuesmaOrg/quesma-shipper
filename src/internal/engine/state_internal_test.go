@@ -83,7 +83,7 @@ func TestAnUnloadableDocumentIsDiscardedAndReplaced(t *testing.T) {
 func TestAnOlderBinaryVerifiesOnlyPathKeyedStores(t *testing.T) {
 	olderVerifies := func(entries map[Key]Fingerprint) bool {
 		t.Helper()
-		body, err := encode("", time.Time{}, nil, entries)
+		body, err := encode("", time.Time{}, nil, entries, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

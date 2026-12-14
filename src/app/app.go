@@ -207,9 +207,9 @@ func recipientsFor(eff *config.Effective, unit *identity.Unit) ([]age.Recipient,
 	return out, nil
 }
 
-func (r *Runtime) options(dryRun bool) engine.Options {
+func (r *Runtime) options(dryRun bool, remembered []sources.UntrackedFolder) engine.Options {
 	return engine.Options{
-		Plan:        planFor(r.eff),
+		Plan:        planFor(r.eff, remembered),
 		Identity:    r.unit,
 		Upload:      r.upload,
 		Log:         r.log,
@@ -297,7 +297,7 @@ func (r *Runtime) flushWith(ctx context.Context, dryRun, unbounded bool) (format
 		return formats.Report{}, r.uploadErr
 	}
 
-	o := r.options(dryRun)
+	o := r.options(dryRun, store.Untracked())
 	o.Unbounded = unbounded
 	o.Heartbeat = r.WriteHeartbeat
 	rep, err := engine.Run(ctx, store, o)
@@ -429,8 +429,9 @@ func (r *Runtime) writeHeartbeat(ctx context.Context, rep formats.Report, mirror
 
 // planFor is the one place configuration becomes something the loop can read: the core gets
 // values, never the resolver, so adding a config key does not touch the engine. The repo
-// attributor comes from the catalog alone: tracking is answered by marker files, not config.
-func planFor(eff *config.Effective) engine.Plan {
+// attributor comes from the catalog and the folders the store remembers: tracking is answered by
+// marker files, not config.
+func planFor(eff *config.Effective, remembered []sources.UntrackedFolder) engine.Plan {
 	interval, _ := config.TickInterval(eff.Schedule)
 	return engine.Plan{
 		Interval:       interval,
@@ -442,7 +443,7 @@ func planFor(eff *config.Effective) engine.Plan {
 		SecretKeyNames: eff.SecretKeyNames,
 		StructuralEx:   eff.StructuralEx,
 		Deny:           eff.Deny,
-		Ignore:         eff.Catalog.RepoFilter(),
+		Ignore:         eff.Catalog.RepoFilter(remembered),
 		ConfigVersion:  eff.ConfigVersion,
 		ConfigExpired:  eff.ConfigExpired,
 	}
