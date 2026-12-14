@@ -44,7 +44,7 @@ func SealPolicyDigest(cfg Config, recipients []age.Recipient) (string, error) {
 		Readers []string
 		Scrub   Config
 		Rules   map[string]string
-	}{2, readers, cfg, rules})
+	}{3, readers, cfg, rules})
 	if err != nil {
 		return "", err
 	}

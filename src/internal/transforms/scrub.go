@@ -7,7 +7,6 @@ package transforms
 import (
 	"bytes"
 	"cmp"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -92,10 +91,6 @@ func DefaultConfig() Config {
 		Entropy:        DefaultEntropyConfig(),
 	}
 }
-
-// base64MinLength is the floor below which a speculative decode is not worth it. A
-// constant, not a setting: a setting that reads as tunable invites tuning it below the floor.
-const base64MinLength = 32
 
 // Scrubber is a compiled, reusable redaction engine.
 type Scrubber struct {
@@ -501,16 +496,25 @@ func (s *Scrubber) planValueWith(
 		}
 	}
 
-	// One level of base64, never recursion: work stays bounded per byte. The whole
-	// encoded value goes rather than a patched re-encoding, which would rewrite bytes
-	// the shipper is supposed to preserve.
-	if len(patternSpans) == 0 && len(heuristicSpans) == 0 && len(value) >= base64MinLength {
-		if id, hit := s.base64Hit(value, scan); hit {
-			return valuePlan{
-				spans:    []replacementSpan{{Start: 0, End: len(value), Replacement: Sentinel(id)}},
-				redacted: len(value),
-				hits:     map[string]int{id: 1},
+	// One level of base64, never recursion: work stays bounded per byte. Whole-value base64
+	// still runs when only heuristics fired so a partial entropy hit on a '/'-split fragment
+	// never leaves the rest of an encoded secret exposed.
+	if len(value) >= base64MinLength {
+		wholeBase64 := false
+		if len(patternSpans) == 0 {
+			if id, whole := s.base64WholeHit(value, scan); whole {
+				wholeBase64 = true
+				if id != "" {
+					return valuePlan{
+						spans:    []replacementSpan{{Start: 0, End: len(value), Replacement: Sentinel(id)}},
+						redacted: len(value),
+						hits:     map[string]int{id: 1},
+					}
+				}
 			}
+		}
+		if !wholeBase64 {
+			patternSpans = s.appendBase64Spans(patternSpans, value, escapes, scan)
 		}
 	}
 
@@ -764,54 +768,4 @@ func pathUserReplacementSpans(value, username string, blocked []replacementSpan)
 		from = end
 	}
 	return spans, redacted
-}
-
-// base64Hit decodes one level and reports the first pattern rule that fires inside.
-func (s *Scrubber) base64Hit(value string, scan *packs.ValueScan) (string, bool) {
-	trimmed := strings.TrimSpace(value)
-	// A byte outside every base64 alphabet means all four decoders would fail, so this
-	// is the same answer without their buffers.
-	if !base64Shaped(trimmed) {
-		return "", false
-	}
-	for _, enc := range []*base64.Encoding{
-		base64.StdEncoding, base64.RawStdEncoding,
-		base64.URLEncoding, base64.RawURLEncoding,
-	} {
-		decoded, err := enc.DecodeString(trimmed)
-		if err != nil || len(decoded) == 0 {
-			continue
-		}
-		text := string(decoded)
-		seen := s.prefilter.Scan(text)
-		// Safe to reuse the caller's scratch: this answer short-circuits the rest of
-		// the ladder for the value.
-		scan.Reset(text)
-		for _, p := range s.patterns {
-			if !seen.Has(p.gate) {
-				continue
-			}
-			if found := p.m.MatchScannedIn(text, scan); len(found) > 0 {
-				return found[0].RuleID, true
-			}
-		}
-		return "", false
-	}
-	return "", false
-}
-
-// base64Shaped covers the standard and URL alphabets, padding, and the carriage return
-// the decoders skip. Deliberately permissive: only the rejection has to be sound, since
-// what passes still goes through the real decoder.
-func base64Shaped(s string) bool {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case isAlnumByte(c):
-		case c == '+', c == '/', c == '=', c == '-', c == '_', c == '\r':
-		default:
-			return false
-		}
-	}
-	return true
 }

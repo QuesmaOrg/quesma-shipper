@@ -74,7 +74,7 @@ func TestSealPolicyPinsScrubConformanceOutputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const wantPolicy = "004d87535e1a978c7e09c8b3b5106e2353c8fbfb3efe3f0f0918ea1e3f57be9f"
+	const wantPolicy = "519f852ce06a30ca92b0867c6349953bc546ad514c19242221afffd056980f9e"
 	const wantOutput = "735afc073b37a38ca2dff0660e1e7dc07e1cc72efbbaa8955d72ee09614d27ca"
 	if policy != wantPolicy || transforms.Hash(body) != wantOutput {
 		t.Fatalf("scrub conformance changed: policy=%s output=%s; code-only scrub changes must bump Version in policy.go before recording a reviewed baseline", policy, transforms.Hash(body))

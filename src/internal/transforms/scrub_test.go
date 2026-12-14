@@ -374,6 +374,134 @@ func TestOneLevelOfBase64IsDecodedAndScanned(t *testing.T) {
 	}
 }
 
+func wrapBase64(encoded string, width int, sep string) string {
+	var b strings.Builder
+	for i := 0; i < len(encoded); i += width {
+		if i > 0 {
+			b.WriteString(sep)
+		}
+		b.WriteString(encoded[i:min(i+width, len(encoded))])
+	}
+	return b.String()
+}
+
+func TestBase64RecallAcrossWrappedEmbeddedAndSlashBearingPayloads(t *testing.T) {
+	s := newScrubber(t)
+
+	ghp := "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+	ghpB64 := base64.StdEncoding.EncodeToString([]byte(ghp))
+	ghpRawURL := base64.RawURLEncoding.EncodeToString([]byte(ghp))
+	awsB64 := base64.StdEncoding.EncodeToString([]byte("AKIAIOSFODNN7EXAMPLE"))
+
+	// Contains '/' in std base64 so entropy splits it into fragments and fires on the high-entropy
+	// fragment; whole-value base64 second-look must still redact the entire encoded secret.
+	slashSecret := "prefix???" + ghp + "???suffix-9xK2mQ7vL4pR8wN3tY6z"
+	slashB64 := base64.StdEncoding.EncodeToString([]byte(slashSecret))
+	if !strings.Contains(slashB64, "/") {
+		t.Fatalf("test fixture did not produce '/': %s", slashB64)
+	}
+
+	pem := "-----BEGIN RSA PRIVATE KEY-----\nMIIEpQIBAAKCAQEA0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\n-----END RSA PRIVATE KEY-----\n"
+	pemB64 := base64.StdEncoding.EncodeToString([]byte(pem))
+	pemWrapped64 := wrapBase64(pemB64, 64, "\n")
+	pemWrapped76 := wrapBase64(pemB64, 76, "\r\n")
+
+	// Multi-byte UTF-8 rune straddling byte 36 of the decoded prefix before the secret.
+	utf8Prefix := strings.Repeat("a", 35) + "é" + " " + ghp
+	utf8B64 := base64.StdEncoding.EncodeToString([]byte(utf8Prefix))
+
+	cases := []struct {
+		name     string
+		text     string
+		mustDrop []string
+		mustKeep []string
+	}{
+		{
+			name:     "standalone-wrapped-64-LF",
+			text:     pemWrapped64,
+			mustDrop: []string{pemB64[:24], pemB64[len(pemB64)-16:]},
+		},
+		{
+			name:     "standalone-wrapped-76-CRLF",
+			text:     pemWrapped76,
+			mustDrop: []string{pemB64[:24], pemB64[len(pemB64)-16:]},
+		},
+		{
+			name:     "standalone-slash-bearing-not-suppressed-by-entropy",
+			text:     slashB64,
+			mustDrop: []string{slashB64[:12], slashB64[len(slashB64)-12:]},
+		},
+		{
+			name:     "standalone-short-28-char-aws-key",
+			text:     awsB64,
+			mustDrop: []string{awsB64},
+		},
+		{
+			name:     "embedded-kubectl-yaml",
+			text:     "apiVersion: v1\nkind: Secret\ndata:\n  token: " + ghpB64 + "\n  aws: " + awsB64 + "\n",
+			mustDrop: []string{ghpB64, awsB64},
+			mustKeep: []string{"apiVersion: v1", "kind: Secret", "token:"},
+		},
+		{
+			name:     "embedded-shell-assignment-and-pipe",
+			text:     "export VAL=" + awsB64 + "\necho \"" + ghpRawURL + "\" | base64 -d\n",
+			mustDrop: []string{awsB64, ghpRawURL},
+			mustKeep: []string{"export VAL=", "| base64 -d"},
+		},
+		{
+			name:     "embedded-wrapped-block-after-command",
+			text:     "$ base64 key.pem\n" + pemWrapped64 + "\ndone\n",
+			mustDrop: []string{pemB64[:24], pemB64[len(pemB64)-16:]},
+			mustKeep: []string{"$ base64 key.pem", "done"},
+		},
+		{
+			name:     "embedded-indented-yaml-wrapped-block",
+			text:     "data:\n  key.pem: |-\n    " + strings.ReplaceAll(pemWrapped64, "\n", "\n    ") + "\nmetadata:\n  name: prod\n",
+			mustDrop: []string{pemB64[:24], pemB64[len(pemB64)-16:]},
+			mustKeep: []string{"key.pem: |-", "name: prod"},
+		},
+		{
+			name:     "embedded-multibyte-utf8-straddling-head-cut",
+			text:     "payload=" + utf8B64,
+			mustDrop: []string{utf8B64},
+			mustKeep: []string{"payload="},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := json.Marshal(tc.text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			line := `{"type":"user","message":{"content":[{"type":"text","text":` + string(raw) + `}]}}` + "\n"
+			res := scrubJSONL(t, s, "claude-code", line)
+			out := string(res.Out.Bytes())
+			for _, secret := range tc.mustDrop {
+				if strings.Contains(out, secret) {
+					t.Errorf("encoded secret fragment %q leaked:\n%s", secret, out)
+				}
+			}
+			for _, keep := range tc.mustKeep {
+				if !strings.Contains(out, keep) {
+					t.Errorf("surrounding context %q was lost:\n%s", keep, out)
+				}
+			}
+		})
+	}
+
+	// Non-secret base64 and double-encoded base64 (strictly one level) must not trigger pattern hits.
+	cleanB64 := base64.StdEncoding.EncodeToString([]byte("hello world, ordinary prose with no secrets at all"))
+	doubleB64 := base64.StdEncoding.EncodeToString([]byte(ghpB64))
+	for _, benign := range []string{cleanB64, doubleB64} {
+		line := `{"type":"user","message":{"content":[{"type":"text","text":"note: ` + benign + `"}]}}` + "\n"
+		res := scrubJSONL(t, s, "claude-code", line)
+		if res.RuleHits["github-pat"] != 0 {
+			t.Errorf("unexpected github-pat hit on %q: %v", benign, res.RuleHits)
+		}
+	}
+}
+
 // --- fidelity ---------------------------------------------------------------
 
 // A record with nothing to redact must come out byte-identical, so a re-shipped file
