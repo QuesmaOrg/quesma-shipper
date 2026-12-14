@@ -54,13 +54,7 @@ var b64Class = func() [256]uint8 {
 }()
 
 func b64WorthDecoding(flags uint8, totalLen, padLen int, first byte) bool {
-	if totalLen < base64MinLength || totalLen%4 == 1 {
-		return false
-	}
-	if padLen > 0 && totalLen%4 != 0 {
-		return false
-	}
-	if flags&b64Std != 0 && flags&b64URL != 0 {
+	if !b64Decodable(flags, totalLen, padLen) {
 		return false
 	}
 	// Pure hex or lowercase snake/kebab identifiers cannot decode to ASCII secrets.
@@ -72,6 +66,18 @@ func b64WorthDecoding(flags uint8, totalLen, padLen int, first byte) bool {
 		return false
 	}
 	return true
+}
+
+// b64Decodable is the part of b64WorthDecoding every decoder would refuse anyway: no guess about
+// what the payload holds.
+func b64Decodable(flags uint8, totalLen, padLen int) bool {
+	if totalLen < base64MinLength || totalLen%4 == 1 {
+		return false
+	}
+	if padLen > 0 && totalLen%4 != 0 {
+		return false
+	}
+	return flags&b64Std == 0 || flags&b64URL == 0
 }
 
 func b64Encoding(flags uint8, padLen int) *base64.Encoding {
@@ -164,13 +170,10 @@ func (s *Scrubber) base64WholeHit(value string, scan *packs.ValueScan) (string, 
 		return "", false
 	}
 	var flags uint8
-	var first byte
 	dataLen, padLen := 0, 0
-	hasNewline := false
 	for i := 0; i < len(trimmed); i++ {
 		c := trimmed[i]
 		if c == '\r' || c == '\n' {
-			hasNewline = true
 			continue
 		}
 		if c == '=' {
@@ -187,9 +190,6 @@ func (s *Scrubber) base64WholeHit(value string, scan *packs.ValueScan) (string, 
 		if cls == 0 {
 			return "", false
 		}
-		if dataLen == 0 {
-			first = c
-		}
 		flags |= cls
 		dataLen++
 	}
@@ -197,15 +197,14 @@ func (s *Scrubber) base64WholeHit(value string, scan *packs.ValueScan) (string, 
 	if totalLen < base64MinLength {
 		return "", false
 	}
-	if !b64WorthDecoding(flags, totalLen, padLen, first) {
+	// No text gates here, unlike appendBase64Spans: a whole value is decoded once, so they save
+	// nothing, and a token framed by binary bytes (a NUL, a protobuf length, a gzip header) is
+	// still a token.
+	if !b64Decodable(flags, totalLen, padLen) {
 		return "", true
 	}
-	enc := b64Encoding(flags, padLen)
-	if !b64HeadLooksText(enc, trimmed, hasNewline) {
-		return "", true
-	}
-	decoded, err := enc.DecodeString(trimmed)
-	if err != nil || !looksTextPayload(decoded) {
+	decoded, err := b64Encoding(flags, padLen).DecodeString(trimmed)
+	if err != nil || len(decoded) == 0 {
 		return "", true
 	}
 	if id, hit := s.matchDecodedPattern(string(decoded), scan); hit {

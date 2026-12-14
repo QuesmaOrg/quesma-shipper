@@ -374,6 +374,29 @@ func TestOneLevelOfBase64IsDecodedAndScanned(t *testing.T) {
 	}
 }
 
+// A whole base64 value is decoded whatever the bytes around the token: binary framing (a NUL, a
+// protobuf length prefix over 127 bytes, a gzip header, a leading byte that encodes to '+' or '/')
+// does not hide it.
+func TestWholeBase64AroundBinaryBytesIsScanned(t *testing.T) {
+	s := newScrubber(t)
+	ghp := "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+	for name, prefix := range map[string]string{
+		"nul":            "\x00\x01",
+		"protobuf-field": "\x0a\xa0\x01",
+		"gzip-header":    "\x1f\x8b\x08\x00",
+		"high-first":     "\xfb\xff",
+	} {
+		encoded := base64.StdEncoding.EncodeToString([]byte(prefix + ghp))
+		res, err := s.Scrub([]byte(encoded), transforms.Hint{Family: "claude-code", JSONL: false})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out := string(res.Out.Bytes()); strings.Contains(out, encoded) {
+			t.Errorf("%s: base64 of a binary-framed token survived: %q", name, out)
+		}
+	}
+}
+
 func wrapBase64(encoded string, width int, sep string) string {
 	var b strings.Builder
 	for i := 0; i < len(encoded); i += width {
