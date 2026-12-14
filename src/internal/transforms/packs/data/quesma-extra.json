@@ -93,8 +93,8 @@
     },
     {
       "id": "age-secret-key",
-      "regex": "\\b(AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58})\\b",
-      "keywords": ["AGE-SECRET-KEY-1"]
+      "regex": "\\b(AGE-SECRET-KEY-(?:PQ-)?1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58})\\b",
+      "keywords": ["AGE-SECRET-KEY-"]
     },
     {
       "id": "sentry-token",

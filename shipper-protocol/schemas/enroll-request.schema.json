@@ -30,7 +30,7 @@
       "$ref": "#/$defs/ed25519_public_key"
     },
     "age_recipient": {
-      "description": "The install's age X25519 recipient, the public half only. No private key material leaves the machine. Lets the organization add this install as a recipient if policy allows.",
+      "description": "The install's public age recipient (X25519 or post-quantum hybrid), the public half only. No private key material leaves the machine. Lets the organization add this install as a recipient if policy allows.",
       "$ref": "#/$defs/age_recipient"
     },
     "hostname": {
@@ -53,8 +53,10 @@
       "pattern": "^[A-Za-z0-9+/]{43}=$"
     },
     "age_recipient": {
-      "type": "string",
-      "pattern": "^age1[02-9ac-hj-np-z]{58}$"
+      "oneOf": [
+        { "type": "string", "pattern": "^age1[02-9ac-hj-np-z]{58}$" },
+        { "type": "string", "minLength": 1959, "maxLength": 1959, "pattern": "^age1pq1[02-9ac-hj-np-z]+$" }
+      ]
     }
   }
 }

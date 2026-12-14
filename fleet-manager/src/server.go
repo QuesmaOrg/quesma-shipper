@@ -16,8 +16,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"gopkg.in/yaml.v3"
 )
@@ -120,14 +121,40 @@ func readRequest(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	return body, true
 }
 
+func decodeMachineField(raw json.RawMessage, field string, limit int) (string, error) {
+	if len(raw) == 0 {
+		return "", nil
+	}
+	var value string
+	// Check the wire bytes before encoding/json replaces malformed UTF-8.
+	if !utf8.Valid(raw) || json.Unmarshal(raw, &value) != nil || len(value) > limit || strings.IndexFunc(value, unicode.IsControl) >= 0 {
+		return "", fmt.Errorf("%s must be valid UTF-8 without control characters and at most %d bytes", field, limit)
+	}
+	return value, nil
+}
+
 func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 	body, ok := readRequest(w, r)
 	if !ok {
 		return
 	}
-	var req enrollRequest
+	var req struct {
+		enrollRequest
+		Hostname json.RawMessage `json:"hostname"`
+		Platform json.RawMessage `json:"platform"`
+	}
 	if err := strictDecode(body, &req); err != nil {
 		http.Error(w, "malformed enroll request: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	hostname, err := decodeMachineField(req.Hostname, "hostname", 255)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	platform, err := decodeMachineField(req.Platform, "platform", 64)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	parsedID, err := uuid.Parse(req.InstallID)
@@ -138,8 +165,8 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 	if parsedID.String() != strings.ToLower(req.InstallID) {
 		req.InstallID = parsedID.String()
 	}
-	if _, err := age.ParseX25519Recipient(req.AgeRecipient); err != nil {
-		http.Error(w, "age_recipient does not parse as an age X25519 recipient", http.StatusBadRequest)
+	if _, err := parseRecipient(req.AgeRecipient); err != nil {
+		http.Error(w, "age_recipient does not parse as an age recipient", http.StatusBadRequest)
 		return
 	}
 	pub, err := base64.StdEncoding.DecodeString(req.DevicePublicKey)
@@ -152,7 +179,7 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec := InstallRecord{InstallID: req.InstallID, DevicePublicKey: req.DevicePublicKey, AgeRecipient: req.AgeRecipient,
-		Hostname: req.Hostname, Platform: req.Platform, EnrollmentDigest: enrollmentDigest(body)}
+		Hostname: hostname, Platform: platform, EnrollmentDigest: enrollmentDigest(body)}
 	credential := req.Invite
 	if req.Grant != "" {
 		credential = req.Grant
@@ -289,6 +316,11 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request, rec Instal
 	}
 	s.collectionErrors.Delete(rec.Organization)
 	cfg = s.defaults.resolve(cfg)
+	if err := validateConfig(cfg); err != nil {
+		s.logCollectionError(rec.Organization, err.Error())
+		http.Error(w, "config unavailable", http.StatusInternalServerError)
+		return
+	}
 	collection, rendered := collectionForBuild(cfg.Collection, catalog)
 	s.logServedNotes(rec, append(notes, rendered...))
 	cfg.Collection = collection

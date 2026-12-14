@@ -474,7 +474,7 @@ func configFromAdminRequest(req adminConfigRequest) FleetConfig {
 
 func (s *Server) validateAdminConfig(w http.ResponseWriter, manager *Manager, cfg FleetConfig) bool {
 	cfg.Schema, cfg.Organization = schemaVersion, manager.org
-	if err := validateConfigForWrite(cfg); err != nil {
+	if err := validateConfigForWrite(s.defaults.resolve(cfg)); err != nil {
 		writeAdminError(w, http.StatusBadRequest, err.Error())
 		return false
 	}

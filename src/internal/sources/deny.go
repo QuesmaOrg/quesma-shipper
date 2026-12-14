@@ -79,6 +79,14 @@ var CompiledDeny = []string{
 	"~/.hermes/config.yaml",
 	"$HERMES_HOME/config.yaml",
 	"~/.hermes/profiles/*/config.yaml",
+	"~/.gemini/antigravity/antigravity_state.pbtxt",
+	"~/.gemini/antigravity/daemon/**",
+	"~/.gemini/antigravity/conversations/**",
+	"~/.gemini/antigravity/plugin_data/**",
+	"$ANTIGRAVITY_DATA_DIR/antigravity_state.pbtxt",
+	"$ANTIGRAVITY_DATA_DIR/daemon/**",
+	"$ANTIGRAVITY_DATA_DIR/conversations/**",
+	"$ANTIGRAVITY_DATA_DIR/plugin_data/**",
 }
 
 type List struct {

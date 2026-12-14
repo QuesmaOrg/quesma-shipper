@@ -12,15 +12,17 @@ import (
 func TestAgentStoreRoots(t *testing.T) {
 	for _, custom := range []bool{false, true} {
 		home := fakeHome(t)
-		want := map[string]string{"pi-sessions": filepath.Join(home, ".pi", "agent", "sessions"), "opencode-sessions": filepath.Join(home, ".local", "share", "opencode"), "hermes-sessions": filepath.Join(home, ".hermes")}
+		want := map[string]string{"pi-sessions": filepath.Join(home, ".pi", "agent", "sessions"), "opencode-sessions": filepath.Join(home, ".local", "share", "opencode"), "hermes-sessions": filepath.Join(home, ".hermes"), "antigravity-sessions": filepath.Join(home, ".gemini", "antigravity")}
 		vars := map[string]string{}
 		if custom {
 			vars["PI_CODING_AGENT_DIR"] = filepath.Join(home, "custom pi")
 			vars["XDG_DATA_HOME"] = filepath.Join(home, "custom data")
 			vars["HERMES_HOME"] = filepath.Join(home, "custom hermes")
+			vars["ANTIGRAVITY_DATA_DIR"] = filepath.Join(home, "custom antigravity")
 			want["pi-sessions"] = filepath.Join(vars["PI_CODING_AGENT_DIR"], "sessions")
 			want["opencode-sessions"] = filepath.Join(vars["XDG_DATA_HOME"], "opencode")
 			want["hermes-sessions"] = vars["HERMES_HOME"]
+			want["antigravity-sessions"] = vars["ANTIGRAVITY_DATA_DIR"]
 		}
 		for _, path := range want {
 			mustMkdir(t, path)
@@ -40,14 +42,14 @@ func TestAgentStoreRoots(t *testing.T) {
 				}
 			}
 		}
-		if seen != 3 {
-			t.Fatalf("only %d new sources resolved", seen)
+		if seen != len(want) {
+			t.Fatalf("only %d of %d new sources resolved", seen, len(want))
 		}
 	}
 }
 
 func TestCentrallyConfiguredAgentRoots(t *testing.T) {
-	for _, id := range []string{"pi-sessions", "opencode-sessions", "hermes-sessions"} {
+	for _, id := range []string{"pi-sessions", "opencode-sessions", "hermes-sessions", "antigravity-sessions"} {
 		t.Run(id, func(t *testing.T) {
 			home := fakeHome(t)
 			root := filepath.Join(home, "org", id)

@@ -98,16 +98,18 @@ func runCommand(cmd string, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("quesma-unseal "+cmd, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var idFiles []string
-	flags.Func("i", "age identity file of AGE-SECRET-KEY-1 lines, as age-keygen writes (repeatable)", func(v string) error {
+	flags.Func("i", "age identity file of AGE-SECRET-KEY-1 or AGE-SECRET-KEY-PQ-1 lines, as age-keygen writes (repeatable)", func(v string) error {
 		idFiles = append(idFiles, v)
 		return nil
 	})
 	var resealTo []string
+	var resealRecipients []age.Recipient
 	if reseal {
 		flags.Func("to", "age recipient to add to every object not sealed to it (repeatable)", func(v string) error {
-			r, err := age.ParseX25519Recipient(v)
+			r, err := transforms.ParseRecipient(v)
 			if err == nil {
-				resealTo = append(resealTo, r.String())
+				resealTo = append(resealTo, transforms.RecipientID(r))
+				resealRecipients = append(resealRecipients, r)
 			}
 			return err
 		})
@@ -123,6 +125,12 @@ func runCommand(cmd string, args []string, stdout, stderr io.Writer) int {
 	if flags.NArg() != 2 || len(idFiles) == 0 || reseal && len(resealTo) == 0 {
 		fmt.Fprintln(stderr, usage)
 		return 2
+	}
+	if reseal {
+		if err := transforms.ValidateRecipients(resealRecipients); err != nil {
+			fmt.Fprintf(stderr, "quesma-unseal: -to: %v\n", err)
+			return 2
+		}
 	}
 	ids, err := loadIdentities(idFiles)
 	if err != nil {
@@ -491,7 +499,7 @@ func (u *unsealer) reseal(o object) (bool, error) {
 	}
 	recipients := make([]age.Recipient, len(ids))
 	for i, id := range ids {
-		if recipients[i], err = age.ParseX25519Recipient(id); err != nil {
+		if recipients[i], err = transforms.ParseRecipient(id); err != nil {
 			return false, fmt.Errorf("manifest recipient %q: %w", id, err)
 		}
 	}

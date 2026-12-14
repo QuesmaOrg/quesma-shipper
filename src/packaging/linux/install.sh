@@ -3,6 +3,10 @@
 # Re-running upgrades and keeps the login. Usage: install.sh [token --server URL] [--no-service]
 set -eu
 
+bootstrap_name=shipper
+bootstrap_amd64=e15ae94795e1f8f00523a3874930b12494be0d568d67405e65abb59d323497ef
+bootstrap_arm64=70d4d4f9e96bd4356eb8fffcb76422e5925b757c1f56bd1c8254fe7f39ace4ea
+
 main() {
 	BIN_DIR=$HOME/.local/bin
 	STATE_DIR=${XDG_STATE_HOME:-$HOME/.local/state}/trajectory-shipper
@@ -72,12 +76,10 @@ download() {
 	linux) ;;
 	*) die "unsupported OS $os" ;;
 	esac
-	# The bootstrap keeps its published target name; after launch its TUF client follows the
-	# release manifest to quesma-shipper-* assets. Removing this target would strand old scripts.
-	asset=shipper-$os-$arch
-	case $os/$arch in
-	linux/amd64) want=e15ae94795e1f8f00523a3874930b12494be0d568d67405e65abb59d323497ef ;;
-	linux/arm64) want=70d4d4f9e96bd4356eb8fffcb76422e5925b757c1f56bd1c8254fe7f39ace4ea ;;
+	asset=$bootstrap_name-$os-$arch
+	case $arch in
+	amd64) want=$bootstrap_amd64 ;;
+	arm64) want=$bootstrap_arm64 ;;
 	esac
 	base=https://updates.quesma.dev/targets
 

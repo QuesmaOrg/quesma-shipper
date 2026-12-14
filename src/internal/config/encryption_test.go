@@ -75,3 +75,45 @@ func TestServedRemoteConfigAddsRecipients(t *testing.T) {
 		t.Errorf("provenance should be the remote layer, got %v", origin.Layer)
 	}
 }
+
+func TestHybridPostQuantumRecipientIsAccepted(t *testing.T) {
+	home := fakeHome(t)
+	id, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pq := id.Recipient().String()
+
+	eff, err := config.Resolve(baseInput(t, home,
+		config.LayeredDocument{Layer: config.LayerRemote, Doc: doc(t,
+			"org: acme\nencryption:\n  include_install_recipient: false\n  additional_recipients: ["+pq+"]\n")},
+	))
+	if err != nil {
+		t.Fatalf("hybrid recipient rejected: %v", err)
+	}
+	if !slices.Equal(eff.AdditionalRecipients, []string{pq}) {
+		t.Errorf("got %v, want [%s]", eff.AdditionalRecipients, pq)
+	}
+
+	// Multi-line recipient string must be rejected even if one line is a valid recipient.
+	if _, err := config.Resolve(baseInput(t, home,
+		config.LayeredDocument{Layer: config.LayerRemote, Doc: doc(t,
+			"org: acme\nencryption:\n  include_install_recipient: false\n  additional_recipients:\n    - |\n      # comment\n      "+pq+"\n")},
+	)); err == nil {
+		t.Fatal("multi-line recipient string must be rejected")
+	}
+
+	// Mixing a post-quantum recipient with the classic install recipient or another X25519 key must be rejected at resolve time.
+	if _, err := config.Resolve(baseInput(t, home,
+		config.LayeredDocument{Layer: config.LayerRemote, Doc: doc(t,
+			"org: acme\nencryption:\n  include_install_recipient: true\n  additional_recipients: ["+pq+"]\n")},
+	)); err == nil {
+		t.Fatal("mixing PQ recipient with classic install recipient must be rejected at resolve time")
+	}
+	if _, err := config.Resolve(baseInput(t, home,
+		config.LayeredDocument{Layer: config.LayerRemote, Doc: doc(t,
+			"org: acme\nencryption:\n  include_install_recipient: false\n  additional_recipients: ["+pq+", "+testRecipient(t)+"]\n")},
+	)); err == nil {
+		t.Fatal("mixing PQ and X25519 additional_recipients must be rejected at resolve time")
+	}
+}

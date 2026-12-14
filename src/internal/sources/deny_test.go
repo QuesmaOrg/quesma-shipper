@@ -200,6 +200,11 @@ func TestMatchReportsTheFirstPatternInListOrder(t *testing.T) {
 		{"~/.pi/agent/models.json", "~/.pi/agent/models.json"},
 		{"~/.hermes/config.yaml", "~/.hermes/config.yaml"},
 		{"~/.hermes/profiles/test/config.yaml", "~/.hermes/profiles/*/config.yaml"},
+		{"~/.gemini/antigravity/antigravity_state.pbtxt", "~/.gemini/antigravity/antigravity_state.pbtxt"},
+		{"~/.gemini/antigravity/daemon/auth.sock", "~/.gemini/antigravity/daemon/**"},
+		{"~/.gemini/antigravity/conversations/c1.db", "~/.gemini/antigravity/conversations/**"},
+		{"~/.gemini/antigravity/plugin_data/tokens.json", "~/.gemini/antigravity/plugin_data/**"},
+		{"~/.gemini/antigravity/brain/c1/.system_generated/logs/transcript_full.jsonl", ""},
 		// Basenames, anywhere, and their near misses.
 		{"~/proj/.env", "**/.env"},
 		{"~/proj/.envy", ""},
