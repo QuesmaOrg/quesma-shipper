@@ -337,7 +337,7 @@ func TestAccountConfigShipsStoredValuesWithoutCredentials(t *testing.T) {
 		writeFile(t, filepath.Join(req.Env.Home, ".claude.json"), `{"oauthAccount":{"billingType":"stripe_subscription"},"primaryApiKey":"sk-ant-secret","customApiKeyResponses":{"approved":["secret1"],"rejected":["secret2","secret3"]}}`)
 		writeFile(t, filepath.Join(req.Source.Root, ".credentials.json"), `{"claudeAiOauth":{"accessToken":"secret","refreshToken":"secret","subscriptionType":"max","rateLimitTier":"default_claude_max_20x","scopes":["user:profile"]}}`)
 		writeFile(t, filepath.Join(req.Source.Root, "settings.json"), `{"apiKeyHelper":"echo secret","model":"opus","env":{"CLAUDE_CODE_USE_BEDROCK":"1","ANTHROPIC_API_KEY":"secret","ANTHROPIC_BASE_URL":"https://openrouter.ai/api","OTHER":"secret"}}`)
-		want := `{".claude.json":{"customApiKeyResponses":{"approved":1,"rejected":2},"primaryApiKey":true},"credentials":{"claudeAiOauth":{"rateLimitTier":"default_claude_max_20x","scopes":["user:profile"],"subscriptionType":"max"}},"settings.json":{"apiKeyHelper":true,"env":{"ANTHROPIC_API_KEY":true,"ANTHROPIC_BASE_URL":"https://openrouter.ai/api","CLAUDE_CODE_USE_BEDROCK":"1"}}}`
+		want := `{".claude.json":{"customApiKeyResponses":{"approved":1,"rejected":2},"primaryApiKey":true},"credentials":{"claudeAiOauth":{"rateLimitTier":"default_claude_max_20x","scopes":["user:profile"],"subscriptionType":"max"}},"settings.json":{"apiKeyHelper":true,"env":{"ANTHROPIC_API_KEY":true,"ANTHROPIC_BASE_URL":"https://openrouter.ai","CLAUDE_CODE_USE_BEDROCK":"1"}}}`
 		if got := string(load(t, req)["claude.local.config"]); got != want {
 			t.Fatalf("got  %s\nwant %s", got, want)
 		}
@@ -381,6 +381,27 @@ func TestAccountConfigShipsStoredValuesWithoutCredentials(t *testing.T) {
 		writeFile(t, filepath.Join(req.Source.Root, "auth.json"), `{"auth_mode":"chatgpt"}`)
 		if got := string(load(t, req)["codex.local.config"]); got != `{}` {
 			t.Fatal(got)
+		}
+	})
+	t.Run("claude sanitizes ANTHROPIC_BASE_URL", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, raw, want string
+		}{
+			{"strips userinfo path query fragment", `"https://user:secret@proxy.corp:8443/v1/token?api_key=xyz#frag"`, `"https://proxy.corp:8443"`},
+			{"malformed falls back to presence", `"://bad url"`, `true`},
+			{"non-http scheme falls back to presence", `"file:///etc/passwd"`, `true`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				req := accountFixture(t)
+				req.Source.ID, req.Source.Family = "claude-account", "claude-code"
+				req.Source.Root = filepath.Join(req.Env.Home, ".claude")
+				writeFile(t, filepath.Join(req.Source.Root, "settings.json"), `{"env":{"ANTHROPIC_BASE_URL":`+tc.raw+`}}`)
+				got := string(load(t, req)["claude.local.config"])
+				want := `"ANTHROPIC_BASE_URL":` + tc.want
+				if !strings.Contains(got, want) || strings.Contains(got, "secret") || strings.Contains(got, "api_key") {
+					t.Fatalf("got %s, want substring %s without credentials", got, want)
+				}
+			})
 		}
 	})
 }

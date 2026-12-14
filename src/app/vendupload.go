@@ -358,13 +358,20 @@ func toUploadTicket(t controlplane.Ticket) upload.Ticket {
 }
 
 func toPreparedUpload(obj engine.PreparedObject) upload.PreparedUpload {
+	md := obj.Metadata
+	// Mirror uploadMetadata's drop of out-of-grammar agent-version so ticket validation agrees
+	// with what the authorize request actually sent.
+	if v, ok := md["agent-version"]; ok && !printableASCII(v, 128) {
+		md = maps.Clone(md)
+		delete(md, "agent-version")
+	}
 	return upload.PreparedUpload{
 		ObjectID:   obj.ObjectID,
 		Key:        obj.Key,
 		Body:       obj.Body,
 		Size:       obj.Size(),
 		SourceHash: obj.SourceHash,
-		Metadata:   obj.Metadata,
+		Metadata:   md,
 	}
 }
 

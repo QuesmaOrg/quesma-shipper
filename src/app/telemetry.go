@@ -153,16 +153,25 @@ func telemetryMessage(message string) string {
 
 // absolutePath is a run of three or more slash-prefixed segments. Three leaves a short system path
 // and a fraction alone; a route long enough to reach it is shortened too, which costs nothing.
-var absolutePath = regexp.MustCompile(`(?:/[^/ \t\n"',;:)]+){3,}`)
+var (
+	absolutePath = regexp.MustCompile(`(?:/[^/ \t\n"',;:)]+){3,}`)
+	windowsPath  = regexp.MustCompile(`(?:[A-Za-z]:|\\\\[^\\ \t\n"',;:)]+)(?:\\[^\\ \t\n"',;:)]+){3,}`)
+)
 
 // shortenTelemetryPaths keeps the last two segments of any absolute path, so a message says which
 // file without saying where on the machine it lived.
 func shortenTelemetryPaths(message string) string {
-	if !strings.Contains(message, "/") {
-		return message
+	if strings.Contains(message, "/") {
+		message = absolutePath.ReplaceAllStringFunc(message, func(path string) string {
+			segments := strings.Split(path, "/")
+			return "…/" + strings.Join(segments[len(segments)-2:], "/")
+		})
 	}
-	return absolutePath.ReplaceAllStringFunc(message, func(path string) string {
-		segments := strings.Split(path, "/")
-		return "…/" + strings.Join(segments[len(segments)-2:], "/")
-	})
+	if strings.Contains(message, `\`) {
+		message = windowsPath.ReplaceAllStringFunc(message, func(path string) string {
+			segments := strings.Split(path, `\`)
+			return `…\` + strings.Join(segments[len(segments)-2:], `\`)
+		})
+	}
+	return message
 }

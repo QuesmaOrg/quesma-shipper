@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 	"uuid"
 
@@ -119,7 +118,7 @@ func (c *Client) AuthorizeUploads(ctx context.Context, req AuthorizeRequest) (re
 		return AuthorizeResponse{}, err
 	}
 	// Read only on a failure status: a 200 body holds ticket URLs, which never become a diagnostic.
-	reason := func() string { return truncate(strings.TrimSpace(string(raw)), 200) }
+	reason := func() string { return sanitizeErrorBody(raw, 200) }
 
 	switch {
 	case status == http.StatusOK:
