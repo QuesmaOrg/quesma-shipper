@@ -93,13 +93,17 @@ func managedTaskAction(action, dir, recoveryFile string) error {
 		return err
 	}
 	script := "& {\n" + managedTasksScript + "\n} -Operation " + psQuote(action) +
-		" -InstallDir " + psQuote(dir) + " -RecoveryFile " + psQuote(recoveryFile)
-	// A single encoded argument preserves paths containing quotes without invoking a command shell.
+		" -InstallDir $env:QUESMA_SHIPPER_INSTALL_DIR -RecoveryFile $env:QUESMA_SHIPPER_RECOVERY_FILE"
+	// Pass file paths via environment so PowerShell never parses them as script tokens.
 	encoded := base64.StdEncoding.EncodeToString(utf16LE(script))
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, filepath.Join(systemDir, `WindowsPowerShell\v1.0\powershell.exe`),
 		"-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded)
+	cmd.Env = append(os.Environ(),
+		"QUESMA_SHIPPER_INSTALL_DIR="+dir,
+		"QUESMA_SHIPPER_RECOVERY_FILE="+recoveryFile,
+	)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -111,7 +115,23 @@ func managedTaskAction(action, dir, recoveryFile string) error {
 	return nil
 }
 
-func psQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", "''") + "'" }
+// psQuote escapes ASCII and Unicode single-quote delimiters recognized by PowerShell's tokenizer.
+func psQuote(value string) string {
+	var b strings.Builder
+	b.Grow(len(value) + 2)
+	b.WriteByte('\'')
+	for _, r := range value {
+		switch r {
+		case '\'', '\u2018', '\u2019', '\u201a', '\u201b':
+			b.WriteRune(r)
+			b.WriteRune(r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('\'')
+	return b.String()
+}
 
 func managedServiceState(ctx context.Context) Status {
 	st := Status{Kind: common.KindWindowsTask, Path: managedTaskName, Installed: true}

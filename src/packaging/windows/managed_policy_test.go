@@ -61,6 +61,11 @@ func TestManagedEnrollmentRequiresAPairAndAcceptsPolicyRotation(t *testing.T) {
 		{name: "complete", server: "https://fleet.example", grant: "old-grant"},
 		{name: "rotated", server: "https://fleet.example", grant: "new-grant"},
 		{name: "unicode", server: "https://管理.example", grant: "🔑"},
+		{name: "plaintext http", server: "http://fleet.example", grant: "old-grant", wantErr: true},
+		{name: "loopback http", server: "http://127.0.0.1:8099", grant: "old-grant", wantErr: true},
+		{name: "userinfo", server: "https://user:pass@fleet.example", grant: "old-grant", wantErr: true},
+		{name: "query", server: "https://fleet.example?foo=bar", grant: "old-grant", wantErr: true},
+		{name: "fragment", server: "https://fleet.example#frag", grant: "old-grant", wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server, grant, err := managedEnrollment(func(key string) (string, error) {

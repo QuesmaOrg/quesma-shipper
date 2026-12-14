@@ -15,7 +15,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
+	"os"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -71,12 +74,19 @@ type Client struct {
 	deviceKey    ed25519.PrivateKey
 }
 
+// AllowLoopbackHTTPEnv opts into http:// control-plane endpoints on loopback hosts for local
+// development and testing. Non-loopback endpoints always require https.
+const AllowLoopbackHTTPEnv = "SHIPPER_ALLOW_LOOPBACK_HTTP"
+
 // Options configures the client.
 type Options struct {
 	StateDir     string
 	Endpoint     string
 	InstallID    string
 	Organization string
+
+	// AllowLoopbackHTTP admits http:// for a loopback host. Development only.
+	AllowLoopbackHTTP bool
 
 	// DeviceKey signs requests after enrollment, verified against the public key in the record the
 	// server reads fresh per request, so a client cannot present a scope it was not granted.
@@ -86,13 +96,82 @@ type Options struct {
 // normalizeEndpoint is the one spelling of a Server URL that requests use and saved state compares.
 func normalizeEndpoint(endpoint string) string { return strings.TrimSuffix(endpoint, "/") }
 
-// New builds a client. An empty endpoint is an error rather than a no-op: that caller has a bug.
+// ValidateEndpoint checks that raw is an https control-plane URL with no userinfo, query, or
+// fragment. Plain http is allowed only for loopback hosts when allowLoopbackHTTP is true.
+func ValidateEndpoint(raw string, allowLoopbackHTTP bool) (string, error) {
+	if raw == "" {
+		return "", errors.New("backend: no endpoint configured")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("backend: endpoint %q does not parse: %w", raw, err)
+	}
+	switch {
+	case u.Opaque != "":
+		return "", fmt.Errorf("backend: endpoint %q must be a hierarchical URL", raw)
+	case u.Host == "", u.Hostname() == "":
+		return "", fmt.Errorf("backend: endpoint %q names no host", raw)
+	case u.User != nil:
+		return "", fmt.Errorf("backend: endpoint %q must not carry user information", raw)
+	case u.RawQuery != "", u.ForceQuery:
+		return "", fmt.Errorf("backend: endpoint %q must not carry a query string", raw)
+	case u.Fragment != "", u.RawFragment != "":
+		return "", fmt.Errorf("backend: endpoint %q must not carry a fragment", raw)
+	case strings.Contains(u.Hostname(), "*"):
+		return "", fmt.Errorf("backend: endpoint %q must not be a wildcard host", raw)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	switch scheme {
+	case "https":
+	case "http":
+		if !allowLoopbackHTTP {
+			return "", fmt.Errorf("backend: endpoint %q must use https (set %s=1 for local loopback development)", raw, AllowLoopbackHTTPEnv)
+		}
+		if !isLoopbackHost(strings.ToLower(u.Hostname())) {
+			return "", fmt.Errorf("backend: http endpoint %q is not a loopback host", raw)
+		}
+	default:
+		return "", fmt.Errorf("backend: endpoint %q uses unsupported scheme %q, want https", raw, u.Scheme)
+	}
+	return normalizeEndpoint(raw), nil
+}
+
+func isLoopbackHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// validOrganization enforces the control-plane organization slug grammar so server-supplied
+// organization names cannot carry whitespace, path segments, or shell/PowerShell metacharacters.
+func validOrganization(org string) bool {
+	if len(org) == 0 || len(org) > 64 {
+		return false
+	}
+	for i := 0; i < len(org); i++ {
+		c := org[i]
+		alnum := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+		if i == 0 && !alnum {
+			return false
+		}
+		if !alnum && c != '.' && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// New builds a client. An empty or non-https endpoint is rejected unless loopback dev mode is on.
 func New(o Options) (*Client, error) {
-	if o.Endpoint == "" {
-		return nil, errors.New("backend: no endpoint configured")
+	allowLoopback := o.AllowLoopbackHTTP || os.Getenv(AllowLoopbackHTTPEnv) == "1"
+	endpoint, err := ValidateEndpoint(o.Endpoint, allowLoopback)
+	if err != nil {
+		return nil, err
 	}
 	return &Client{
-		endpoint: normalizeEndpoint(o.Endpoint),
+		endpoint: endpoint,
 		stateDir: o.StateDir,
 		http: &http.Client{
 			Timeout: defaultTimeout,
@@ -175,6 +254,9 @@ func (c *Client) EnrollJSON(ctx context.Context, body []byte) (*EnrollResponse, 
 	}
 	if out.Organization == "" {
 		return nil, errors.New("backend: enrollment returned no organization")
+	}
+	if !validOrganization(out.Organization) {
+		return nil, fmt.Errorf("backend: enrollment returned invalid organization %q", out.Organization)
 	}
 	return &out, nil
 }

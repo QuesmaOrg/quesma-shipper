@@ -57,10 +57,11 @@ func client(t *testing.T, endpoint string) (*controlplane.Client, ed25519.Public
 		t.Fatal(err)
 	}
 	c, err := controlplane.New(controlplane.Options{
-		Endpoint:     endpoint,
-		InstallID:    fixtureInstallID,
-		Organization: "acme",
-		DeviceKey:    priv,
+		Endpoint:          endpoint,
+		AllowLoopbackHTTP: true,
+		InstallID:         fixtureInstallID,
+		Organization:      "acme",
+		DeviceKey:         priv,
 	})
 	if err != nil {
 		t.Fatal(err)

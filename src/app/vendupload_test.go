@@ -104,8 +104,9 @@ func portAgainst(t *testing.T, fn http.HandlerFunc) *vendPort {
 		t.Fatal(err)
 	}
 	client, err := controlplane.New(controlplane.Options{
-		Endpoint:  srv.URL,
-		InstallID: "3f2504e0-4f89-41d3-9a0c-0305e82c3301", Organization: "acme",
+		Endpoint:          srv.URL,
+		AllowLoopbackHTTP: true,
+		InstallID:         "3f2504e0-4f89-41d3-9a0c-0305e82c3301", Organization: "acme",
 		DeviceKey: key,
 	})
 	if err != nil {
@@ -427,7 +428,7 @@ func TestARefusedConnectionIsRetriedAfterThePause(t *testing.T) {
 		t.Fatal(err)
 	}
 	cp := portAgainst(t, http.NotFound)
-	client, err := controlplane.New(controlplane.Options{Endpoint: "http://" + closed,
+	client, err := controlplane.New(controlplane.Options{Endpoint: "http://" + closed, AllowLoopbackHTTP: true,
 		InstallID: "3f2504e0-4f89-41d3-9a0c-0305e82c3301", Organization: "acme", DeviceKey: key})
 	if err != nil {
 		t.Fatal(err)
