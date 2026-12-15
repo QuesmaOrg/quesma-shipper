@@ -79,8 +79,9 @@ func CurrentStatus(build Build) (Status, error) {
 		}
 		return st, nil
 	}
-	rows := Survey(eff, paths, eff.Catalog.RepoFilter())
 	doc, docErr := engine.Peek(paths.StateDir)
+	filter := eff.Catalog.RepoFilter(doc.Untracked)
+	rows := Survey(eff, paths, filter)
 	registry := sources.NewRegistry()
 	for _, a := range rows {
 		if len(a.Repos) == 0 {
@@ -96,7 +97,7 @@ func CurrentStatus(build Build) (Status, error) {
 				continue
 			}
 			d, err := prim.Discover(sources.Request{Source: src, All: eff.Sources, Deny: eff.Deny,
-				Ignore: eff.Catalog.RepoFilter(), StateDir: paths.StateDir})
+				Ignore: filter, StateDir: paths.StateDir})
 			if err != nil {
 				continue
 			}
