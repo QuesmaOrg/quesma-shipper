@@ -40,6 +40,18 @@ func TestAbsolutePathsAreShortenedOnTheWayOut(t *testing.T) {
 			"backend: /v2/uploads/authorize: 503",
 			"backend: …/uploads/authorize: 503",
 		},
+		"windows drive path": {
+			`config: C:\Users\__USER__\projects\acme-client\.quesma\config.yaml: parse document`,
+			`config: …\.quesma\config.yaml: parse document`,
+		},
+		"windows UNC path": {
+			`open \\fileserver\dept\acme-client\repo\file.jsonl: access denied`,
+			`open …\repo\file.jsonl: access denied`,
+		},
+		"short windows path left alone": {
+			`read C:\Temp\a.txt failed`,
+			`read C:\Temp\a.txt failed`,
+		},
 	} {
 		if got := shortenTelemetryPaths(tc.in); got != tc.want {
 			t.Errorf("%s:\n  got  %q\n  want %q", name, got, tc.want)

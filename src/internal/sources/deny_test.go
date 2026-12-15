@@ -232,10 +232,17 @@ func TestMatchReportsTheFirstPatternInListOrder(t *testing.T) {
 
 	if runtime.GOOS == "windows" {
 		corpus = append(corpus, row{"~/.SSH/id_rsa", "~/.ssh/**"}, row{"~/proj/.ENV", "**/.env"},
-			row{"~/proj/ID_RSA", "**/id_rsa"}, row{"~/proj/PRIVATE.KEY", "**/*.key"})
+			row{"~/proj/ID_RSA", "**/id_rsa"}, row{"~/proj/PRIVATE.KEY", "**/*.key"},
+			row{"~/custom/.claude.json", "**/.claude.json"},
+			row{"~/custom/.claude.json.backup.1", "**/.claude.json.backup*"},
+			row{"~/AppData/Roaming/Cursor/User/globalStorage/state.vscdb", "**/Cursor/User/globalStorage/state.vscdb*"})
 	} else {
 		corpus = append(corpus, row{"~/.SSH/id_rsa", "**/id_rsa"}, row{"~/proj/.ENV", ""},
-			row{"~/proj/ID_RSA", ""}, row{"~/proj/PRIVATE.KEY", ""})
+			row{"~/proj/ID_RSA", ""}, row{"~/proj/PRIVATE.KEY", ""},
+			row{"~/custom/.claude.json", "**/.claude.json"},
+			row{"~/custom/.claude.json.backup.1", "**/.claude.json.backup*"},
+			row{"~/Library/Application Support/Cursor/User/globalStorage/state.vscdb", "**/Cursor/User/globalStorage/state.vscdb*"},
+			row{"~/.config/cursor/User/globalStorage/state.vscdb-wal", "**/cursor/User/globalStorage/state.vscdb*"})
 	}
 	if os.Getenv("APPDATA") != "" {
 		corpus = append(corpus, row{"$APPDATA/gcloud/credentials.db", "$APPDATA/gcloud/**"},
