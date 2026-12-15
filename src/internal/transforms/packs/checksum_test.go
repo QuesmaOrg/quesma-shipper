@@ -140,3 +140,48 @@ func TestPanRejectsTheAuditedFalsePositiveClasses(t *testing.T) {
 		})
 	}
 }
+
+func TestIBANMatchesSpacedAndLowercaseAndRejectsProse(t *testing.T) {
+	rules, err := packs.Load(packs.PIICore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var iban *packs.Rule
+	for _, r := range rules {
+		if r.RuleID() == "iban" {
+			iban = r
+		}
+	}
+	if iban == nil {
+		t.Fatal("iban missing from the pack")
+	}
+
+	valid := []struct{ text, want string }{
+		{"DE89 3704 0044 0532 0130 00", "DE89 3704 0044 0532 0130 00"},
+		{"de89370400440532013000", "de89370400440532013000"},
+		{"de89 3704 0044 0532 0130 00 paid", "de89 3704 0044 0532 0130 00"},
+		{"PL61 1090 1014 0000 0712 1981 2874", "PL61 1090 1014 0000 0712 1981 2874"},
+		{"NO93 8601 1117 947 done", "NO93 8601 1117 947"},
+	}
+	for _, c := range valid {
+		spans := iban.MatchScanned(c.text)
+		if len(spans) != 1 || c.text[spans[0].Start:spans[0].End] != c.want {
+			t.Errorf("iban on %q: got %v, want %q", c.text, spans, c.want)
+		}
+	}
+
+	notIBAN := []string{
+		"db01 failed to connect to server",
+		"de01 test user data here ok",
+		"DE89 3704 0044 0532 0130 01",
+		"XX00 1234 5678 9012 3456",
+		"DE8937040044053201300099",
+		"dE89370400440532013000",
+		"DE89 37040044 0532013000",
+	}
+	for _, text := range notIBAN {
+		if got := iban.MatchScanned(text); len(got) != 0 {
+			t.Errorf("non-IBAN %q matched: %v", text, got)
+		}
+	}
+}

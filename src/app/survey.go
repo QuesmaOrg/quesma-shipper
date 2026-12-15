@@ -26,6 +26,13 @@ type AgentRow struct {
 	Last            time.Time
 }
 
+// PeekFilter is the attributor of a command that only reads: the remembered folders come through
+// the lock-free Peek, and a fingerprints.json that cannot be loaded remembers none.
+func PeekFilter(eff *config.Effective, paths config.Paths) *sources.RepoFilter {
+	doc, _ := engine.Peek(paths.StateDir)
+	return eff.Catalog.RepoFilter(doc.Untracked)
+}
+
 // Survey groups every trajectory source's candidates by agent family and repository. The
 // attributor is the caller's: the tracking browser keeps one across refreshes for its cwd cache.
 func Survey(eff *config.Effective, paths config.Paths, attr *sources.RepoFilter) []AgentRow {
