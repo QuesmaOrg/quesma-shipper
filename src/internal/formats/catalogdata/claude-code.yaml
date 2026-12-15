@@ -44,7 +44,7 @@ sources:
   - id: claude-code-context
     description: >-
       Context artifacts, not trajectory turns: per-project memory files and their
-      MEMORY.md index, plans, todos, and file-history checkpoint metadata. Longer
+      MEMORY.md index, todos, and file-history checkpoint metadata. Longer
       retention than trajectories because these are mutated in place — a shared
       window can expire the only historical copy of a file that still exists.
     gather: file_glob
@@ -55,14 +55,14 @@ sources:
       - $XDG_CONFIG_HOME/claude
     require_subdir: projects
     # Context artifacts are ordinary files a developer edited — a file-history snapshot is a
-    # copy of whatever was open. Measured here: 1457 files, p95 39 KB, largest 0.1 MB. 64 MiB
-    # is far above anything observed and still bounds what one bad file can make the pipeline
-    # hold; a checkpoint of a huge generated file is the realistic way this gets hit.
+    # copy of whatever was open. Measured here while plans/ was still collected: 1457 files,
+    # p95 39 KB, largest 0.1 MB. 64 MiB is far above anything observed and still bounds what
+    # one bad file can make the pipeline hold; a checkpoint of a huge generated file is the
+    # realistic way this gets hit.
     max_file_bytes: 67108864
     include:
       - "projects/**/memory/**"
       - "todos/**"
-      - "plans/**"
       - "file-history/**"
     sniff:
       kind: none

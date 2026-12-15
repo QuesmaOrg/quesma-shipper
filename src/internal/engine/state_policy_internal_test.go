@@ -11,7 +11,7 @@ func TestSealPolicyChecksumAndDowngrade(t *testing.T) {
 	for _, policy := range []string{"", strings.Repeat("a", 64)} {
 		raw, err := encode("", time.Time{}, nil, map[Key]Fingerprint{
 			{SourceID: "test", ID: "/session.jsonl"}: {SourceHash: strings.Repeat("b", 64), SealPolicy: policy},
-		})
+		}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

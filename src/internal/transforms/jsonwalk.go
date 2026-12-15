@@ -52,8 +52,9 @@ type jsonWalker struct {
 	// Walks a string value that is itself a JSON document; one per nesting level, reused.
 	inner *jsonWalker
 
-	// Inside such a document no whole-value scan saw the numbers, so the walk scans them itself.
-	embedded bool
+	// Set inside an embedded document and on a whole-document walk, where no whole-value or raw-text
+	// scan saw the numbers, so the walk scans them itself. A JSONL line leaves them alone.
+	scanNumbers bool
 
 	// Reused across values: an escape-dense Codex line would otherwise allocate each twice.
 	unquoted, doc, rewritten []byte
@@ -104,7 +105,7 @@ func (w *jsonWalker) walk(depth int, key, path string) error {
 	case '"':
 		return w.walkString(depth, key, path)
 	case '0':
-		if w.embedded {
+		if w.scanNumbers {
 			return w.walkNumber(key, path)
 		}
 	}
@@ -224,7 +225,7 @@ const embeddedSuffix = "#json"
 // value that does not parse comes back unchanged with walked false.
 func (w *jsonWalker) walkEmbedded(depth int, path, text string) (out string, walked bool, err error) {
 	if w.inner == nil {
-		w.inner = &jsonWalker{embedded: true}
+		w.inner = &jsonWalker{scanNumbers: true}
 	}
 	in := w.inner
 	in.doc = append(in.doc[:0], text...)

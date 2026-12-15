@@ -124,7 +124,9 @@ func TestEmbeddedJSONAcceptanceMatchesEncodingJSON(t *testing.T) {
 		`[]`, `{}`, ` { "a" : [1, {"b":"x"}], "a": 2 } `, `[1e+9, -0, null]`,
 		"[\"a\xffb\"]", `[`, `[1,]`, `{"a":}`, `[01]`, `[NaN]`, `[true false]`, `["\q"]`, "[\"\n\"]", `{"a":1,}`,
 	} {
-		inner := `[` + doc + `,{"password":"hunter2"}]`
+		// pwd is matched only by the JSON walker's key-name vocabulary, not the raw regex,
+		// so a key-name hit here proves the embedded document parsed.
+		inner := `[` + doc + `,{"pwd":"hunter2"}]`
 		line, err := json.Marshal(map[string]string{"out": inner})
 		if err != nil {
 			t.Fatal(err)
@@ -166,7 +168,7 @@ func TestEmbeddedFieldsDoNotInheritOuterExemptions(t *testing.T) {
 // rejected, and the line still counts as parsed.
 func TestEmbeddedJSONPastTheDepthBoundIsScannedAsText(t *testing.T) {
 	s := sourcePatchScrubber(t)
-	value, err := json.Marshal(strings.Repeat("[", 20) + `{"password":"hunter2"}` + strings.Repeat("]", 20))
+	value, err := json.Marshal(strings.Repeat("[", 20) + `{"pwd":"hunter2"}` + strings.Repeat("]", 20))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,12 +234,15 @@ func TestEscapeShadowSpansNeverSplitAnEscape(t *testing.T) {
 		`{"cmd":"cat <<EOF\nAKIAIOSFODNN7EXAMPLE\nEOF"}`:                         `{"cmd":"cat <<EOF\n__REDACTED:aws-access-key-id__\nEOF"}`,
 		`{"cmd":"export GITHUB_TOKEN=\"zx81plainvalue\"\necho done\t"}`:          `{"cmd":"export GITHUB_TOKEN=\"__REDACTED:key-name__\"\necho done\t"}`,
 		`{"out":"{\"k\":\"x\\nghp_abcdefghijklmnopqrstuvwxyz0123456789\\\\\"}"}`: `{"out":"{\"k\":\"x\\n__REDACTED:github-pat__\\\\\"}"}`,
+		// Torn JSON forces raw-text scanning with escape-shadow snapping intact.
+		`{"cmd":"export GITHUB_TOKEN=\"zx81plainvalue\"\necho`: `{"cmd":"export GITHUB_TOKEN=\"__REDACTED:key-name__\"\necho`,
 	} {
 		res, err := s.Scrub([]byte(payload), Hint{Family: "codex"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if out := res.Out.Bytes(); string(out) != want || !json.Valid(out) {
+		out := res.Out.Bytes()
+		if string(out) != want || (strings.HasSuffix(payload, "}") && !json.Valid(out)) {
 			t.Errorf("raw scrub of %s\n got %s\nwant %s", payload, out, want)
 		}
 	}
