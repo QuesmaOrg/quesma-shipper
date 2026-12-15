@@ -5,7 +5,9 @@ package transforms
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -146,16 +148,15 @@ func looksTextPayload(b []byte) bool {
 }
 
 func trimTrailingPartialUTF8(b []byte) []byte {
-	// At most 3 trailing bytes can form an incomplete multi-byte UTF-8 sequence at a cut boundary.
-	for trim := 0; trim < 3 && len(b) > 0; trim++ {
-		last := b[len(b)-1]
-		if last < utf8.RuneSelf {
-			break
-		}
-		// Stop once we strip a leading byte of a multi-byte sequence (11xxxxxx).
-		b = b[:len(b)-1]
-		if last&0xC0 == 0xC0 {
-			break
+	// A cut can split only the last rune, leaving its lead byte and up to two continuation bytes.
+	// Find that rune's start within the last UTFMax bytes and drop it only if it is incomplete: a
+	// complete 4-byte rune ending at the cut must stay, or utf8.Valid rejects the head.
+	for i := len(b) - 1; i >= 0 && i >= len(b)-utf8.UTFMax; i-- {
+		if utf8.RuneStart(b[i]) {
+			if !utf8.FullRune(b[i:]) {
+				return b[:i]
+			}
+			return b
 		}
 	}
 	return b
@@ -218,6 +219,7 @@ func (s *Scrubber) base64WholeHit(value string, scan *packs.ValueScan) (string, 
 func (s *Scrubber) appendBase64Spans(dst []Span, value string, escapes escapeIndex, scan *packs.ValueScan) []Span {
 	n := len(value)
 	var cleanBuf, decBuf []byte
+	covered := newSpanCoverage(dst)
 	for i := 0; i < n; {
 		if b64Class[value[i]] == 0 {
 			i++
@@ -299,7 +301,7 @@ func (s *Scrubber) appendBase64Spans(dst []Span, value string, escapes escapeInd
 		if !b64WorthDecoding(flags, totalLen, padLen, first) {
 			continue
 		}
-		if spanCovered(dst, start, end) {
+		if covered.covers(start, end) {
 			continue
 		}
 		enc := b64Encoding(flags, padLen)
@@ -326,6 +328,7 @@ func (s *Scrubber) appendBase64Spans(dst []Span, value string, escapes escapeInd
 				sStart, sEnd = escapes.snap(sStart, sEnd)
 			}
 			dst = append(dst, Span{Start: sStart, End: sEnd, RuleID: id})
+			covered.add(dst[len(dst)-1])
 		}
 	}
 	return dst
@@ -378,11 +381,35 @@ func stripBase64Whitespace(dst []byte, s string) []byte {
 	return dst
 }
 
-func spanCovered(spans []Span, start, end int) bool {
-	for _, sp := range spans {
-		if sp.Start <= start && end <= sp.End {
-			return true
-		}
+// spanCoverage answers "is [start,end) inside one span?" for tokens visited in increasing start
+// order, in amortized constant time. A linear scan per token cost tokens × spans, which a log with
+// a pattern hit on every line turns quadratic: 4 MiB took about 26 s.
+type spanCoverage struct {
+	sorted []Span // by Start
+	next   int    // first span in sorted not yet folded into maxEnd
+	maxEnd int    // greatest End among spans whose Start is at or before the last start asked
+}
+
+func newSpanCoverage(spans []Span) *spanCoverage {
+	c := &spanCoverage{maxEnd: -1}
+	if len(spans) > 0 {
+		c.sorted = slices.Clone(spans)
+		slices.SortFunc(c.sorted, func(a, b Span) int { return cmp.Compare(a.Start, b.Start) })
 	}
-	return false
+	return c
+}
+
+// covers reports whether some span with Start <= start has End >= end. start must not decrease
+// between calls.
+func (c *spanCoverage) covers(start, end int) bool {
+	for c.next < len(c.sorted) && c.sorted[c.next].Start <= start {
+		c.maxEnd = max(c.maxEnd, c.sorted[c.next].End)
+		c.next++
+	}
+	return c.maxEnd >= end
+}
+
+// add records a span found at the current token, whose Start is at or before every later start.
+func (c *spanCoverage) add(sp Span) {
+	c.maxEnd = max(c.maxEnd, sp.End)
 }

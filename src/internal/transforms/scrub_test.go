@@ -432,6 +432,9 @@ func TestBase64RecallAcrossWrappedEmbeddedAndSlashBearingPayloads(t *testing.T) 
 	// Multi-byte UTF-8 rune straddling byte 36 of the decoded prefix before the secret.
 	utf8Prefix := strings.Repeat("a", 35) + "é" + " " + ghp
 	utf8B64 := base64.StdEncoding.EncodeToString([]byte(utf8Prefix))
+	// A complete 4-byte rune ending exactly at byte 36 of the decoded head: nothing to trim.
+	emojiPrefix := strings.Repeat("a", 32) + "\U0001F600" + " " + ghp
+	emojiB64 := base64.StdEncoding.EncodeToString([]byte(emojiPrefix))
 
 	cases := []struct {
 		name     string
@@ -487,6 +490,12 @@ func TestBase64RecallAcrossWrappedEmbeddedAndSlashBearingPayloads(t *testing.T) 
 			name:     "embedded-multibyte-utf8-straddling-head-cut",
 			text:     "payload=" + utf8B64,
 			mustDrop: []string{utf8B64},
+			mustKeep: []string{"payload="},
+		},
+		{
+			name:     "embedded-complete-4-byte-rune-at-head-cut",
+			text:     "payload=" + emojiB64,
+			mustDrop: []string{emojiB64},
 			mustKeep: []string{"payload="},
 		},
 	}
