@@ -265,6 +265,7 @@ func (w *world) childVars() []string {
 		"HOME=" + w.Home,
 		"XDG_CONFIG_HOME=" + w.Config,
 		"XDG_STATE_HOME=" + w.State,
+		"SHIPPER_ALLOW_LOOPBACK_HTTP=1",
 		fmt.Sprintf("GOMAXPROCS=%d", w.gomaxprocs),
 	}
 	// Last, so a scenario's own limit wins over anything above it.

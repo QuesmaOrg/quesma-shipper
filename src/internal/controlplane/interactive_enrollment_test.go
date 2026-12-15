@@ -18,6 +18,7 @@ import (
 func TestInteractiveEnrollmentCorrectsServerWithoutRetryingOldHost(t *testing.T) {
 	for _, status := range []int{404, 409, 503} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
+			t.Setenv(AllowLoopbackHTTPEnv, "1")
 			calls := 0
 			old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls++
@@ -47,6 +48,7 @@ func TestInteractiveEnrollmentCorrectsServerWithoutRetryingOldHost(t *testing.T)
 }
 
 func TestInteractiveEnrollmentPreservesLostResponseWithReplacementToken(t *testing.T) {
+	t.Setenv(AllowLoopbackHTTPEnv, "1")
 	var requests [][]byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var raw json.RawMessage
@@ -124,6 +126,7 @@ func TestEnrollmentAttemptValidatesSavedSecurityState(t *testing.T) {
 }
 
 func TestInteractiveEnrollmentConflictRemainsClassifiable(t *testing.T) {
+	t.Setenv(AllowLoopbackHTTPEnv, "1")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(409) }))
 	defer srv.Close()
 	_, _, _, err := EnrollInteractive(context.Background(), t.TempDir(), srv.URL, "token", EnrollRequest{InstallID: "one", AgeRecipient: "recipient"})

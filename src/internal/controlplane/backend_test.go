@@ -105,6 +105,7 @@ func (p *fakePlane) start() *httptest.Server {
 
 	srv := httptest.NewServer(mux)
 	p.t.Cleanup(srv.Close)
+	p.t.Setenv(controlplane.AllowLoopbackHTTPEnv, "1")
 	return srv
 }
 
@@ -385,5 +386,78 @@ func TestARefusedInstallIsAMatchableError(t *testing.T) {
 	// needs after they know what kind of failure it is.
 	if !strings.Contains(err.Error(), "403") {
 		t.Errorf("the error does not mention the status: %v", err)
+	}
+}
+
+func TestValidateEndpointEnforcesHTTPSAndCleanURL(t *testing.T) {
+	if _, err := controlplane.New(controlplane.Options{Endpoint: "https://fleet.example/api/"}); err != nil {
+		t.Fatalf("valid https endpoint rejected: %v", err)
+	}
+	for _, raw := range []string{
+		"",
+		"http://fleet.example",
+		"http://127.0.0.1:8099",
+		"http://localhost:8099",
+		"ftp://fleet.example",
+		"https://user:pass@fleet.example",
+		"https://fleet.example?token=1",
+		"https://fleet.example#frag",
+		"https://*.fleet.example",
+		"https:///only-path",
+		"mailto:admin@example.com",
+	} {
+		if _, err := controlplane.New(controlplane.Options{Endpoint: raw}); err == nil {
+			t.Errorf("endpoint %q accepted without loopback opt-in", raw)
+		}
+	}
+
+	// Loopback opt-in admits only loopback hosts, never remote plaintext http.
+	for _, raw := range []string{"http://127.0.0.1:8099", "http://localhost:8099", "http://[::1]:8099"} {
+		if _, err := controlplane.New(controlplane.Options{Endpoint: raw, AllowLoopbackHTTP: true}); err != nil {
+			t.Errorf("loopback endpoint %q rejected with opt-in: %v", raw, err)
+		}
+	}
+	if _, err := controlplane.New(controlplane.Options{Endpoint: "http://fleet.example", AllowLoopbackHTTP: true}); err == nil {
+		t.Error("non-loopback http endpoint accepted with loopback opt-in")
+	}
+
+	t.Setenv(controlplane.AllowLoopbackHTTPEnv, "1")
+	if _, err := controlplane.New(controlplane.Options{Endpoint: "http://127.0.0.1:8099"}); err != nil {
+		t.Errorf("loopback endpoint rejected with env opt-in: %v", err)
+	}
+	if _, err := controlplane.New(controlplane.Options{Endpoint: "http://fleet.example"}); err == nil {
+		t.Error("non-loopback http endpoint accepted with env opt-in")
+	}
+}
+
+func TestEnrollRejectsInvalidOrganizationSlugs(t *testing.T) {
+	badOrgs := []string{
+		"",
+		"Acme",
+		"-acme",
+		"acme/other",
+		"acme; calc.exe",
+		"acme\u2019; calc.exe; \u2018",
+		strings.Repeat("a", 65),
+	}
+	for _, org := range badOrgs {
+		t.Run(fmt.Sprintf("%q", org), func(t *testing.T) {
+			p := newPlane(t)
+			p.enrollOrg = org
+			srv := p.start()
+			c, err := controlplane.New(controlplane.Options{Endpoint: srv.URL, AllowLoopbackHTTP: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = c.Enroll(context.Background(), controlplane.EnrollRequest{
+				Invite:          "inv-1",
+				InstallID:       installID,
+				DevicePublicKey: "pub",
+				AgeRecipient:    "age1recipient",
+			})
+			if err == nil {
+				t.Fatalf("invalid organization %q was accepted", org)
+			}
+		})
 	}
 }

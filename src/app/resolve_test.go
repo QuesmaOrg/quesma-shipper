@@ -30,6 +30,7 @@ func enrolledConfigServer(t *testing.T, serve http.HandlerFunc) config.Paths {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
+	t.Setenv(controlplane.AllowLoopbackHTTPEnv, "1")
 	srv := httptest.NewServer(serve)
 	t.Cleanup(srv.Close)
 	paths := config.DefaultPaths(home, os.LookupEnv)

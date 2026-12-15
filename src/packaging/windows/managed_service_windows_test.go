@@ -107,3 +107,11 @@ func TestManagedTaskRecognizesTheLocalizedUsersGroup(t *testing.T) {
 		}
 	}
 }
+
+func TestPSQuoteEscapesASCIIAndUnicodeSingleQuotes(t *testing.T) {
+	in := "a'b\u2018c\u2019d\u201ae\u201bf"
+	want := "'a''b\u2018\u2018c\u2019\u2019d\u201a\u201ae\u201b\u201bf'"
+	if got := psQuote(in); got != want {
+		t.Fatalf("psQuote(%q) = %q, want %q", in, got, want)
+	}
+}

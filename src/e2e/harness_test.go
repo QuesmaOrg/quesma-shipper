@@ -549,6 +549,7 @@ func stageBareWorld(t *testing.T) *world {
 	t.Setenv("APPDATA", filepath.Join(w.Home, "AppData", "Roaming"))
 	t.Setenv("XDG_CONFIG_HOME", w.Config)
 	t.Setenv("XDG_STATE_HOME", w.State)
+	t.Setenv("SHIPPER_ALLOW_LOOPBACK_HTTP", "1")
 	return w
 }
 

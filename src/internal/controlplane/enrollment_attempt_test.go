@@ -71,7 +71,7 @@ func TestConflictErrorsDistinguishEnrollmentFromConfiguration(t *testing.T) {
 		http.Error(w, "private-grant", http.StatusConflict)
 	}))
 	defer srv.Close()
-	client, err := New(Options{Endpoint: srv.URL})
+	client, err := New(Options{Endpoint: srv.URL, AllowLoopbackHTTP: true})
 	if err != nil {
 		t.Fatal(err)
 	}
