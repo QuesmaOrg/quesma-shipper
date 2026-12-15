@@ -1,6 +1,7 @@
 package transforms_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -298,6 +299,34 @@ func BenchmarkScrubRealData(b *testing.B) {
 			if _, err := s.Scrub(f.payload, hint); err != nil {
 				b.Fatalf("scrub %s: %v", f.name, err)
 			}
+		}
+	}
+}
+
+// BenchmarkScrubPatternHitEveryLine is a log with a pattern hit and a base64-shaped token on every
+// line, one raw value. The embedded base64 scan checks each token against the spans found so far,
+// so a per-token linear scan made this quadratic: 4 MiB took about 26 s instead of about 0.1 s.
+func BenchmarkScrubPatternHitEveryLine(b *testing.B) {
+	cfg := transforms.DefaultConfig()
+	cfg.Username = "devuser"
+	s, err := transforms.New(cfg)
+	if err != nil {
+		b.Fatal(err)
+	}
+	var sb strings.Builder
+	rng := rand.New(rand.NewSource(1))
+	raw := make([]byte, 21)
+	for i := 0; sb.Len() < 4<<20; i++ {
+		rng.Read(raw)
+		fmt.Fprintf(&sb, "step %d key=AKIAIOSFODNN7EXAMPL%d token=%s\n", i, i%10, base64.RawURLEncoding.EncodeToString(raw))
+	}
+	payload := []byte(sb.String())
+	b.SetBytes(int64(len(payload)))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		if _, err := s.Scrub(payload, transforms.Hint{Family: "claude-code"}); err != nil {
+			b.Fatal(err)
 		}
 	}
 }
