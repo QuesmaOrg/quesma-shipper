@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/QuesmaOrg/quesma-shipper/internal/config"
 	"github.com/QuesmaOrg/quesma-shipper/internal/formats"
@@ -225,16 +226,16 @@ func (c *Client) postJSON(ctx context.Context, path string, payload []byte, out 
 			return ErrEnrollmentConflict
 		}
 		if path == "/v1/config" {
-			return fmt.Errorf("%w: %s", ErrUnsupportedVersion, strings.TrimSpace(string(raw)))
+			return fmt.Errorf("%w: %s", ErrUnsupportedVersion, sanitizeErrorBody(raw, 200))
 		}
-		return &HTTPStatusError{Status: status, Body: truncate(strings.TrimSpace(string(raw)), 200)}
+		return &HTTPStatusError{Status: status, Body: sanitizeErrorBody(raw, 200)}
 	case http.StatusUnauthorized, http.StatusForbidden:
 		// Wrapped, not just described: the engine stops the run on this and cannot match on prose.
 		return fmt.Errorf("backend: %s refused this install's credentials (HTTP %d): %w",
 			path, status, formats.ErrCredentialsRefused)
 	default:
 		return fmt.Errorf("backend: %s: %w", path, &HTTPStatusError{Status: status,
-			Body: truncate(strings.TrimSpace(string(raw)), 200)})
+			Body: sanitizeErrorBody(raw, 200)})
 	}
 
 	if err := json.Unmarshal(raw, out); err != nil {
@@ -304,9 +305,29 @@ func (c *Client) exchange(ctx context.Context, path, preamble string, payload []
 	return resp.StatusCode, raw, nil
 }
 
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
+// sanitizeErrorBody makes a control-plane error body safe to log or print: single-line,
+// printable (stripping ASCII and C1 control bytes), and bounded in rune length.
+func sanitizeErrorBody(raw []byte, maxRunes int) string {
+	const scanCap = 4 << 10
+	truncated := len(raw) > scanCap
+	if truncated {
+		raw = raw[:scanCap]
 	}
-	return s[:n] + "…"
+	cleaned := strings.Map(func(r rune) rune {
+		if r == '\t' || r == '\n' || r == '\r' {
+			return ' '
+		}
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(string(raw)))
+	runes := []rune(strings.Join(strings.Fields(cleaned), " "))
+	if len(runes) > maxRunes {
+		return string(runes[:maxRunes]) + "…"
+	}
+	if truncated {
+		return string(runes) + "…"
+	}
+	return string(runes)
 }

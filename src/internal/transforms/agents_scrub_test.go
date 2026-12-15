@@ -27,6 +27,8 @@ func TestAgentJoinIdsSurvive(t *testing.T) {
 		"antigravity": {
 			`{"type":"session_meta","format_version":1,"conversation_id":"ed461a89-6958-46fa-968e-63b5375fd1bb","parent_conversation_id":"65aa534d-da84-446e-bd9b-36052bc5a0af","session_key":"11111111-1111-4111-8111-111111111111","parent_session_key":"22222222-2222-4222-8222-222222222222","cwd":"/work/api"}`,
 		},
+		// The untracked-folder record's random id, one the entropy rule takes when it is not exempt.
+		"shipper": {`{"record":"untracked_folder","version":1,"id":"2b1aef54b5405e895612780d1934c930","status":"marked"}`},
 	} {
 		payload := strings.Join(lines, "\n") + "\n"
 		res := scrubJSONL(t, newScrubber(t), family, payload)

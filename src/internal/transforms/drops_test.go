@@ -307,7 +307,7 @@ func TestTornTailAndRawTextAreNotDropped(t *testing.T) {
 		t.Error("the torn tail must ship as the raw scanner leaves it")
 	}
 
-	raw, err := s.Scrub([]byte(whole+"\n"), transforms.Hint{Family: "claude-code"})
+	raw, err := s.Scrub([]byte("thinking signature: "+sig+"\n"), transforms.Hint{Family: "claude-code"})
 	if err != nil {
 		t.Fatal(err)
 	}

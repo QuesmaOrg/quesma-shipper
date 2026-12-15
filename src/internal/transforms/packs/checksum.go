@@ -121,25 +121,97 @@ func peselValid(s string) bool {
 	return false
 }
 
-// ibanValid implements the ISO 13616 mod-97 check.
+// ibanCountryLen holds the exact ISO 13616 length for each registered IBAN country code.
+var ibanCountryLen = func() (t [26][26]uint8) {
+	lengths := map[string]uint8{
+		"AD": 24, "AE": 23, "AL": 28, "AT": 20, "AZ": 28,
+		"BA": 20, "BE": 16, "BG": 22, "BH": 22, "BI": 27, "BR": 29, "BY": 28,
+		"CH": 21, "CR": 22, "CY": 28, "CZ": 24,
+		"DE": 22, "DJ": 27, "DK": 18, "DO": 28,
+		"EE": 20, "EG": 29, "ES": 24,
+		"FI": 18, "FK": 18, "FO": 18, "FR": 27,
+		"GB": 22, "GE": 22, "GI": 23, "GL": 18, "GR": 27, "GT": 28,
+		"HN": 28, "HR": 21, "HU": 28,
+		"IE": 22, "IL": 23, "IQ": 23, "IS": 26, "IT": 27,
+		"JO": 30,
+		"KW": 30, "KZ": 20,
+		"LB": 28, "LC": 32, "LI": 21, "LT": 20, "LU": 20, "LV": 21, "LY": 25,
+		"MC": 27, "MD": 24, "ME": 22, "MK": 19, "MN": 20, "MR": 27, "MT": 31, "MU": 30,
+		"NI": 28, "NL": 18, "NO": 15,
+		"OM": 23,
+		"PK": 24, "PL": 28, "PS": 29, "PT": 25,
+		"QA": 29,
+		"RO": 24, "RS": 22, "RU": 33,
+		"SA": 24, "SC": 31, "SD": 18, "SE": 24, "SI": 19, "SK": 24, "SM": 27, "SO": 23, "ST": 25, "SV": 28,
+		"TL": 23, "TN": 24, "TR": 26,
+		"UA": 29,
+		"VA": 22, "VG": 24,
+		"XK": 20,
+		"YE": 30,
+	}
+	for cc, n := range lengths {
+		t[cc[0]-'A'][cc[1]-'A'] = n
+	}
+	return t
+}()
+
+// ibanValid implements the ISO 13616 grouping, uniform-case, country-length, and mod-97 checks.
 func ibanValid(s string) bool {
-	v := strings.ToUpper(strings.ReplaceAll(s, " ", ""))
-	if len(v) < 15 || len(v) > 34 {
+	var v [34]byte
+	n := 0
+	bbanDigits := 0
+	hasUpper, hasLower := false, false
+	spaced := false
+	groupLen := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == ' ' {
+			// Spaced IBANs use ISO 13616 four-character groups before the final group.
+			if groupLen != 4 {
+				return false
+			}
+			spaced = true
+			groupLen = 0
+			continue
+		}
+		if c >= 'a' && c <= 'z' {
+			hasLower = true
+			c -= 'a' - 'A'
+		} else if c >= 'A' && c <= 'Z' {
+			hasUpper = true
+		} else if c < '0' || c > '9' {
+			return false
+		}
+		if hasUpper && hasLower {
+			return false
+		}
+		if n >= len(v) {
+			return false
+		}
+		if c >= '0' && c <= '9' && n >= 4 {
+			bbanDigits++
+		}
+		v[n] = c
+		n++
+		groupLen++
+	}
+	if spaced && (groupLen < 1 || groupLen > 4) {
 		return false
 	}
-	// Move the first four characters to the end, letters as two-digit numbers (A=10 to
-	// Z=35), streaming mod 97 since the number is far wider than any integer type.
-	rearranged := v[4:] + v[:4]
+	if n < 15 || v[0] < 'A' || v[0] > 'Z' || v[1] < 'A' || v[1] > 'Z' || bbanDigits < 2 {
+		return false
+	}
+	if int(ibanCountryLen[v[0]-'A'][v[1]-'A']) != n {
+		return false
+	}
+	// Stream mod-97 over BBAN followed by country+check digits (A=10..Z=35).
 	rem := 0
-	for i := 0; i < len(rearranged); i++ {
-		c := rearranged[i]
-		switch {
-		case c >= '0' && c <= '9':
+	for i := 0; i < n; i++ {
+		c := v[(i+4)%n]
+		if c >= '0' && c <= '9' {
 			rem = (rem*10 + int(c-'0')) % 97
-		case c >= 'A' && c <= 'Z':
+		} else {
 			rem = (rem*100 + int(c-'A') + 10) % 97
-		default:
-			return false
 		}
 	}
 	return rem == 1

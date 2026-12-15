@@ -143,7 +143,7 @@ func TestAntigravityPrefersTranscriptFullAndEnrichesSummary(t *testing.T) {
 	disc := discoverAntigravity(t, sources.Request{
 		Source: antigravityResolved(t, root, 0),
 		Deny:   sources.New(home),
-		Ignore: cat.RepoFilter(),
+		Ignore: cat.RepoFilter(nil),
 	})
 	if disc.Health != sources.Collected || len(disc.Candidates) != 2 {
 		t.Fatalf("got health=%s candidates=%d (reason=%s)", disc.Health, len(disc.Candidates), disc.Reason)
@@ -216,7 +216,7 @@ func TestAntigravityMultiRootNoTrajectoriesVeto(t *testing.T) {
 	disc := discoverAntigravity(t, sources.Request{
 		Source: antigravityResolved(t, root, 0),
 		Deny:   sources.New(home),
-		Ignore: cat.RepoFilter(),
+		Ignore: cat.RepoFilter(nil),
 	})
 	if len(disc.Candidates) != 0 || !disc.Ignored {
 		t.Fatalf("expected multi-root .notrajectories veto, got candidates=%d ignored=%v", len(disc.Candidates), disc.Ignored)
@@ -238,7 +238,7 @@ func TestAntigravityWorkspaceAttributionFailClosed(t *testing.T) {
 		disc := discoverAntigravity(t, sources.Request{
 			Source: antigravityResolved(t, root, 0),
 			Deny:   sources.New(home),
-			Ignore: cat.RepoFilter(),
+			Ignore: cat.RepoFilter(nil),
 		})
 		if disc.Health != sources.MatchPresentUnreadable || len(disc.Candidates) != 0 || disc.Unreadable == 0 {
 			t.Fatalf("missing summary db should fail closed, got health=%s candidates=%d unreadable=%d reason=%q",
@@ -260,7 +260,7 @@ func TestAntigravityWorkspaceAttributionFailClosed(t *testing.T) {
 			disc := discoverAntigravity(t, sources.Request{
 				Source: src,
 				Deny:   sources.New(home),
-				Ignore: cat.RepoFilter(),
+				Ignore: cat.RepoFilter(nil),
 			})
 			if disc.Health != sources.MatchPresentUnreadable || len(disc.Candidates) != 0 || !strings.Contains(disc.Reason, "excluded") {
 				t.Fatalf("pattern %q: excluded summary db should defer collection, got health=%s candidates=%d reason=%q",
@@ -280,7 +280,7 @@ func TestAntigravityWorkspaceAttributionFailClosed(t *testing.T) {
 		disc := discoverAntigravity(t, sources.Request{
 			Source: antigravityResolved(t, root, 0),
 			Deny:   sources.New(home),
-			Ignore: cat.RepoFilter(),
+			Ignore: cat.RepoFilter(nil),
 		})
 		if disc.Health != sources.MatchPresentUnreadable || len(disc.Candidates) != 0 {
 			t.Fatalf("corrupt summary db should fail closed, got health=%s candidates=%d", disc.Health, len(disc.Candidates))
@@ -304,7 +304,7 @@ func TestAntigravityWorkspaceAttributionFailClosed(t *testing.T) {
 		req := sources.Request{
 			Source: antigravityResolved(t, root, 0),
 			Deny:   sources.New(home),
-			Ignore: cat.RepoFilter(),
+			Ignore: cat.RepoFilter(nil),
 		}
 		disc := discoverAntigravity(t, req)
 		if disc.Health != sources.MatchPresentUnreadable || len(disc.Candidates) != 0 || disc.Unreadable != 1 {
@@ -348,7 +348,7 @@ func TestAntigravityWorkspaceAttributionFailClosed(t *testing.T) {
 				disc := discoverAntigravity(t, sources.Request{
 					Source: antigravityResolved(t, root, 0),
 					Deny:   sources.New(home),
-					Ignore: cat.RepoFilter(),
+					Ignore: cat.RepoFilter(nil),
 				})
 				if disc.Health != sources.MatchPresentUnreadable || len(disc.Candidates) != 0 || disc.Unreadable != 1 {
 					t.Fatalf("%s: should defer collection, got health=%s candidates=%d unreadable=%d reason=%q",
@@ -369,7 +369,7 @@ func TestAntigravityWorkspaceAttributionFailClosed(t *testing.T) {
 		disc := discoverAntigravity(t, sources.Request{
 			Source: antigravityResolved(t, root, 0),
 			Deny:   sources.New(home),
-			Ignore: cat.RepoFilter(),
+			Ignore: cat.RepoFilter(nil),
 		})
 		if disc.Health != sources.Collected || len(disc.Candidates) != 1 || disc.Candidates[0].CWD != "" {
 			t.Fatalf("explicitly workspace-free transcript should collect, got health=%s candidates=%d", disc.Health, len(disc.Candidates))
@@ -399,7 +399,7 @@ func TestAntigravityDiscoveryToLoadPolicyConsistency(t *testing.T) {
 		disc := discoverAntigravity(t, sources.Request{
 			Source: antigravityResolved(t, root, 0),
 			Deny:   sources.New(home),
-			Ignore: cat.RepoFilter(),
+			Ignore: cat.RepoFilter(nil),
 		})
 		if disc.Health != sources.Collected || len(disc.Candidates) != 1 {
 			t.Fatalf("initial discovery failed: health=%s candidates=%d reason=%q", disc.Health, len(disc.Candidates), disc.Reason)
@@ -499,7 +499,7 @@ func TestAntigravityNativeTranscriptValidationAndTornTail(t *testing.T) {
 				disc := discoverAntigravity(t, sources.Request{
 					Source: antigravityResolved(t, root, 0),
 					Deny:   sources.New(home),
-					Ignore: cat.RepoFilter(),
+					Ignore: cat.RepoFilter(nil),
 				})
 				if disc.Health != sources.Collected {
 					t.Fatalf("expected Collected with 1 valid transcript, got health=%s reason=%q", disc.Health, disc.Reason)
@@ -528,7 +528,7 @@ func TestAntigravityNativeTranscriptValidationAndTornTail(t *testing.T) {
 		disc := discoverAntigravity(t, sources.Request{
 			Source: antigravityResolved(t, root, 0),
 			Deny:   sources.New(home),
-			Ignore: cat.RepoFilter(),
+			Ignore: cat.RepoFilter(nil),
 		})
 		if disc.Health != sources.MatchPresentUnreadable || disc.Sniff != sources.SniffUnexpectedShape || len(disc.Candidates) != 0 {
 			t.Fatalf("all-bad store should fail sniff: health=%s sniff=%s candidates=%d", disc.Health, disc.Sniff, len(disc.Candidates))
@@ -548,7 +548,7 @@ func TestAntigravityNativeTranscriptValidationAndTornTail(t *testing.T) {
 		disc := discoverAntigravity(t, sources.Request{
 			Source: antigravityResolved(t, root, 0),
 			Deny:   sources.New(home),
-			Ignore: cat.RepoFilter(),
+			Ignore: cat.RepoFilter(nil),
 		})
 		if disc.Health != sources.Collected || len(disc.Candidates) != 1 {
 			t.Fatalf("torn final line should collect, got health=%s candidates=%d reason=%q", disc.Health, len(disc.Candidates), disc.Reason)
@@ -614,7 +614,7 @@ func TestAntigravityOversizeReported(t *testing.T) {
 	disc := discoverAntigravity(t, sources.Request{
 		Source: antigravityResolved(t, root, 100),
 		Deny:   sources.New(home),
-		Ignore: cat.RepoFilter(),
+		Ignore: cat.RepoFilter(nil),
 	})
 	if disc.Health != sources.MatchPresentUnreadable || len(disc.Candidates) != 0 || len(disc.Oversize) != 1 {
 		t.Fatalf("expected 1 oversize report, got health=%s candidates=%d oversize=%+v", disc.Health, len(disc.Candidates), disc.Oversize)
