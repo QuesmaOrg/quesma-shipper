@@ -5,6 +5,17 @@ $Server = 'https://control.example.com'
 $Organization = 'Test Organization'
 $InstallerPath = $Template
 $InstallerUrl = ''
+$InstallerSha256 = ''
+$ExpectedSigner = 'Quesma Poland Sp. z o.o.'
+$templateHash = (Get-FileHash -LiteralPath $Template -Algorithm SHA256).Hash
+$script:mockSignature = [pscustomobject]@{
+    Status            = 'Valid'
+    SignerCertificate = [pscustomobject]@{ Subject = 'CN=Quesma Poland Sp. z o.o., O=Quesma Poland Sp. z o.o., C=PL' }
+}
+function Get-AuthenticodeSignature {
+    param([string]$LiteralPath)
+    return $script:mockSignature
+}
 $exe = Join-Path $env:LOCALAPPDATA 'Programs\Quesma Shipper\quesma-shipper.exe'
 $supervisor = Join-Path (Split-Path $exe) 'quesma-shipper-supervisor.exe'
 $env:QUESMA_INTUNE_TEST_LOGIN = Join-Path $Temp 'login.json'
@@ -47,12 +58,23 @@ $cases = @(
     @{ Name = 'missing identity'; Patch = @{ logged_in = $false }; Setups = 0; Error = 'incomplete' },
     @{ Name = 'unenrolled without grant'; Patch = @{ logged_in = $false; endpoint = ''; organization = '' }; Setups = 0; Error = 'Set Grant' },
     @{ Name = 'fresh install without grant'; Damage = 'missing'; After = @{ logged_in = $false; endpoint = ''; organization = '' }; Setups = 1; Error = 'Set Grant' },
-    @{ Name = 'fresh install with grant'; Damage = 'missing'; After = @{ logged_in = $false; endpoint = ''; organization = '' }; Grant = 'synthetic-grant'; Setups = 1; Login = $true }
+    @{ Name = 'fresh install with grant'; Damage = 'missing'; After = @{ logged_in = $false; endpoint = ''; organization = '' }; Grant = 'synthetic-grant'; Setups = 1; Login = $true },
+    @{ Name = 'unsigned installer refused'; Damage = 'missing'; SigStatus = 'NotSigned'; Setups = 0; Error = 'Authenticode signature is not valid' },
+    @{ Name = 'wrong publisher refused'; Damage = 'missing'; SigSubject = 'CN=Untrusted Publisher, C=US'; Setups = 0; Error = 'does not match expected publisher' },
+    @{ Name = 'mismatched SHA-256 refused'; Damage = 'missing'; Sha256 = ('0' * 64); Setups = 0; Error = 'SHA-256 mismatch' },
+    @{ Name = 'matching SHA-256 and signature allowed'; Damage = 'missing'; Sha256 = $templateHash; Setups = 1 }
 )
 
 try {
     foreach ($case in $cases) {
         $Grant = if ($case.Grant) { $case.Grant } else { '' }
+        $InstallerSha256 = if ($case.Sha256) { $case.Sha256 } else { '' }
+        $script:mockSignature = [pscustomobject]@{
+            Status            = if ($case.SigStatus) { $case.SigStatus } else { 'Valid' }
+            SignerCertificate = [pscustomobject]@{
+                Subject = if ($case.SigSubject) { $case.SigSubject } else { 'CN=Quesma Poland Sp. z o.o., O=Quesma Poland Sp. z o.o., C=PL' }
+            }
+        }
         $env:SHIPPER_AUTH_KEY = 'existing-token'
         Remove-Item -LiteralPath $env:QUESMA_INTUNE_TEST_LOGIN -ErrorAction SilentlyContinue
         Copy-Item $Template $exe -Force

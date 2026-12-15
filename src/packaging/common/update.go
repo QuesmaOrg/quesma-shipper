@@ -5,13 +5,10 @@ package common
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/http"
 	"runtime"
-	"strings"
 	"time"
 
 	"github.com/Masterminds/semver/v3"
@@ -21,14 +18,10 @@ import (
 )
 
 const (
+	baseURL              = "https://updates.quesma.dev"
 	defaultCheckTimeout  = 2 * time.Minute
 	defaultUpdateTimeout = 5 * time.Minute
 )
-
-//go:embed roots/1.root.json
-var trustedRoot []byte
-
-const baseURL = "https://updates.quesma.dev"
 
 type Release struct {
 	Version     string            `json:"version"`
@@ -85,7 +78,7 @@ func Update(ctx context.Context, o Options, selectTarget func(Release) string,
 	if !newer(release.Version, o.Current) {
 		return res, nil
 	}
-	binary, err := download(repo, release, selectTarget, o.Out)
+	binary, err := download(ctx, repo, release, selectTarget, o.Out)
 	if err != nil {
 		return res, err
 	}
@@ -96,19 +89,19 @@ func Update(ctx context.Context, o Options, selectTarget func(Release) string,
 	return res, nil
 }
 
-func download(repo *tufupdater.Updater, release Release, selectTarget func(Release) string, out io.Writer) ([]byte, error) {
+func download(ctx context.Context, repo *tufupdater.Updater, release Release, selectTarget func(Release) string, out io.Writer) ([]byte, error) {
 	target := selectTarget(release)
 	if target == "" {
 		return nil, fmt.Errorf("release %s has no binary for %s/%s", release.Version, runtime.GOOS, runtime.GOARCH)
 	}
-	info, err := repo.GetTargetInfo(target)
+	info, err := repo.GetTargetInfoContext(ctx, target)
 	if err != nil {
 		return nil, fmt.Errorf("finding %s: %w", target, err)
 	}
 	if out != nil {
 		fmt.Fprintf(out, "downloading shipper %s\n", release.Version)
 	}
-	_, binary, err := repo.DownloadTarget(info, "", "")
+	_, binary, err := repo.DownloadTargetContext(ctx, info, "", "")
 	if err != nil {
 		return nil, fmt.Errorf("downloading %s: %w", target, err)
 	}
@@ -116,28 +109,30 @@ func download(repo *tufupdater.Updater, release Release, selectTarget func(Relea
 }
 
 func load(ctx context.Context) (*tufupdater.Updater, Release, error) {
-	cfg, err := config.New(strings.TrimRight(baseURL, "/")+"/metadata", trustedRoot)
+	cfg, err := config.New(baseURL+"/metadata", trustedRoot)
 	if err != nil {
 		return nil, Release{}, fmt.Errorf("configuring TUF: %w", err)
 	}
-	cfg.RemoteTargetsURL = strings.TrimRight(baseURL, "/") + "/targets"
+	cfg.RemoteTargetsURL = baseURL + "/targets"
 	cfg.DisableLocalCache = true
-	client := &http.Client{Transport: contextTransport{ctx: ctx}}
-	if err := cfg.SetDefaultFetcherHTTPClient(client); err != nil {
-		return nil, Release{}, fmt.Errorf("configuring TUF transport: %w", err)
+	if err := configureChannel(cfg); err != nil {
+		return nil, Release{}, fmt.Errorf("configuring TUF channel: %w", err)
 	}
-	repo, err := tufupdater.New(cfg)
+	repo, err := tufupdater.NewContext(ctx, cfg)
 	if err != nil {
 		return nil, Release{}, fmt.Errorf("loading embedded TUF root: %w", err)
 	}
-	if err := repo.Refresh(); err != nil {
+	if err := repo.RefreshContext(ctx); err != nil {
 		return nil, Release{}, fmt.Errorf("refreshing TUF metadata: %w", err)
 	}
-	info, err := repo.GetTargetInfo("release.json")
+	if err := checkRootPolicy(repo.GetTrustedMetadataSet().Root); err != nil {
+		return nil, Release{}, fmt.Errorf("checking refreshed TUF root: %w", err)
+	}
+	info, err := repo.GetTargetInfoContext(ctx, "release.json")
 	if err != nil {
 		return nil, Release{}, fmt.Errorf("finding release.json: %w", err)
 	}
-	_, raw, err := repo.DownloadTarget(info, "", "")
+	_, raw, err := repo.DownloadTargetContext(ctx, info, "", "")
 	if err != nil {
 		return nil, Release{}, fmt.Errorf("downloading release.json: %w", err)
 	}
@@ -149,13 +144,6 @@ func load(ctx context.Context) (*tufupdater.Updater, Release, error) {
 		return nil, Release{}, fmt.Errorf("release.json has invalid version %q: %w", release.Version, err)
 	}
 	return repo, release, nil
-}
-
-// contextTransport gives go-tuf's HTTP fetcher the operation's cancellation and deadline.
-type contextTransport struct{ ctx context.Context }
-
-func (t contextTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	return http.DefaultTransport.RoundTrip(req.Clone(t.ctx))
 }
 
 func newer(latest, current string) bool {

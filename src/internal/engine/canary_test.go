@@ -101,14 +101,17 @@ var canaryFixtures = map[string]func(t *testing.T, home string){
 		writeFile(t, filepath.Join(root, "projects", "-work-api", "memory", "notes.md"), []byte("# Notes\n\n"+canaryText()))
 		writeFile(t, filepath.Join(root, "todos", canaryUUID+"-agent.json"),
 			[]byte(`[{"content":`+jsonString(canaryText())+`,"status":"pending"}]`))
-		writeFile(t, filepath.Join(root, "plans", "rotate-keys.md"), []byte("# Plan\n\n"+canaryText()))
 		writeFile(t, filepath.Join(root, "file-history", canaryUUID, "0f2c6e18461d6b17@v1"), []byte(canaryText()))
+	},
+	// The record's reason is the marker's text; the session is what lets a run see the marker.
+	"shipper-untracked": func(t *testing.T, home string) {
+		dir := filepath.Join(home, "work", "client")
+		writeFile(t, filepath.Join(dir, ".notrajectories"), []byte(canaryText()))
+		writeFile(t, filepath.Join(home, ".claude", "projects", "-work-client", "s.jsonl"), []byte(session(dir)))
 	},
 	"claude-code-settings": func(t *testing.T, home string) {
 		root := filepath.Join(home, ".claude")
-		// Without the bearer line: a bare "Bearer <token>" JSON value is a known pre-existing gap (whole-JSON walk), a follow-up.
-		settings := slices.DeleteFunc(canaryLines(), func(l string) bool { return strings.HasPrefix(l, "Authorization: Bearer ") })
-		writeFile(t, filepath.Join(root, "settings.json"), []byte(`{"env":`+jsonObject(settings)+`}`+"\n"))
+		writeFile(t, filepath.Join(root, "settings.json"), []byte(`{"env":`+jsonObject(canaryLines())+`}`+"\n"))
 		writeFile(t, filepath.Join(root, "CLAUDE.md"), []byte("# Global\n\n"+canaryText()))
 	},
 	"codex-rollouts": func(t *testing.T, home string) {
@@ -154,6 +157,16 @@ CREATE TABLE sessions(id TEXT,parent_session_id TEXT,source TEXT,model TEXT,cwd 
 CREATE TABLE messages(id INTEGER,session_id TEXT,role TEXT,content TEXT,tool_call_id TEXT,tool_calls TEXT,tool_name TEXT,timestamp REAL,finish_reason TEXT);
 INSERT INTO sessions VALUES ('canary',NULL,'cli','model','/work/api',1,NULL,'test',5,2,0,0);`,
 			`INSERT INTO messages VALUES (1,'canary','user',?,NULL,NULL,NULL,1,NULL)`, canaryText())
+	},
+	"antigravity-sessions": func(t *testing.T, home string) {
+		root := filepath.Join(home, ".gemini", "antigravity")
+		path := filepath.Join(root, "brain", canaryUUID, ".system_generated", "logs", "transcript_full.jsonl")
+		writeFile(t, path, []byte(canaryJSONL(func(l string) string {
+			return `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"2026-12-09T12:00:00Z","content":` + jsonString(l) + `}`
+		})))
+		writeSessionCanary(t, filepath.Join(root, "conversation_summaries.db"), `
+CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY,title TEXT,workspace_uris TEXT,agent_name TEXT,parent_conversation_id TEXT,nesting_depth INTEGER,source TEXT,project_id TEXT);`,
+			`INSERT INTO conversation_summaries VALUES ('`+canaryUUID+`',?,'[]','','',0,'','')`, canaryText())
 	},
 	"project-map": func(t *testing.T, home string) {
 		// The transcript fixture supplies the cwd; the remote's userinfo is the planted credential.
@@ -259,7 +272,7 @@ func TestEveryCatalogSourceScrubsItsCanary(t *testing.T) {
 		return
 	}
 
-	f := newFixture(t)
+	f, withFilter := trackingFixture(t)
 	// Roots resolve against what exists, so the fixtures go down first.
 	for _, write := range canaryFixtures {
 		write(t, f.home)
@@ -270,6 +283,7 @@ func TestEveryCatalogSourceScrubsItsCanary(t *testing.T) {
 	})
 
 	rep := f.runWith(func(o *engine.Options) {
+		withFilter(o)
 		o.Unbounded = true
 		o.Env = env
 		o.Enrichers = transforms.NewRegistry(&fixtureEnricher{Enricher: cursorjoin.New(), db: cursorCanaryDB(f.home)})

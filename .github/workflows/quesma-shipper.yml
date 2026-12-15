@@ -22,14 +22,14 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  shipper-check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: src/go.mod
           cache-dependency-path: src/go.sum
@@ -37,6 +37,32 @@ jobs:
       - run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - run: make tidy
       - run: make build
+
+  mldsa-staging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: src/go.mod
+          cache: false
+      - run: make test-mldsa
+      - name: Verify the embedded production public root
+        working-directory: src
+        run: go test -tags=tufpqc -run '^TestMLDSATrustAnchor$' ./packaging/common
+
+  # Branch protection requires "check" to cover both independent jobs.
+  check:
+    if: always()
+    needs: [shipper-check, mldsa-staging]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require shipper and staging checks
+        env:
+          SHIPPER_RESULT: ${{ needs.shipper-check.result }}
+          STAGING_RESULT: ${{ needs.mldsa-staging.result }}
+        run: test "$SHIPPER_RESULT" = success && test "$STAGING_RESULT" = success
 
   perf-smoke:
     runs-on: ubuntu-latest
@@ -48,7 +74,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: src/go.mod
           cache-dependency-path: src/go.sum
@@ -94,7 +120,7 @@ jobs:
     steps:
       - run: git config --system core.longpaths true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: src/go.mod
           cache-dependency-path: src/go.sum
@@ -206,10 +232,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: src/go.mod
           cache-dependency-path: src/go.sum
+      - name: Verify the shell-generated ML-DSA trust root
+        run: |
+          export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          bash scripts/tuf/keys.sh online "$tmp/online"
+          bash scripts/tuf/keys.sh root "$tmp/online/public" "$tmp/offline" 2
+          jq -n --arg embedded "$PWD/src/packaging/common/roots/pqc.root.json" \
+            --arg generated "$tmp/offline/pqc.root.json" '{Replace:{($embedded):$generated}}' > "$tmp/overlay.json"
+          (cd src && go test -tags=tufpqc -overlay "$tmp/overlay.json" -run '^TestMLDSATrustAnchor$' ./packaging/common)
       # The unit suite runs on Linux and Windows; without this it never runs on darwin at all, and
       # the per-OS code it covers -- path and service handling above all -- is exactly where the
       # three platforms disagree.

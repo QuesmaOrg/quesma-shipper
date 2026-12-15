@@ -15,7 +15,7 @@ access does not provide a directory listing, so a `404` at the origin or at `/ta
 
 The stable public entry points are:
 
-- `https://updates.quesma.dev/metadata/1.root.json` — the initial offline-signed root of trust.
+- `https://updates.quesma.dev/metadata/1.root.json` — the initial RSA root. Each release embeds its own trusted root.
 - `https://updates.quesma.dev/metadata/timestamp.json` — the current timestamp metadata.
 
 The timestamp identifies the versioned snapshot, the snapshot identifies the versioned targets
@@ -35,6 +35,32 @@ binary's logical name never changes.
 The hash-addressed target URLs are immutable but not stable aliases: a new artifact has a new hash
 and therefore a new URL. They are appropriate for the updater and diagnostics, but not for a
 permanent link in the README.
+
+## Switch self-updates to ML-DSA
+
+The ML-DSA build uses the existing `https://updates.quesma.dev/metadata/` and `/targets/` paths.
+It embeds `src/packaging/common/roots/pqc.root.json` and requires ML-DSA for root, targets,
+snapshot and timestamp. The top-level targets metadata must list both `release.json` and
+the platform artifact. After cutover, existing RSA installations keep running and reject new
+updates. Users install the new package once, directly or through IT.
+
+The publisher embeds the public ML-DSA root in every release package. The three online keys
+are GitHub environment secrets. See [the key ceremony](scripts/tuf/KEYS.md) for the formats
+and secret names.
+
+1. Finish any pending RSA publication or refresh before merging the cutover. A push to
+   `main` builds and publishes the first ML-DSA artifacts at the existing URLs. On this first
+   release, the publisher checks the previous RSA repository and signs the newly built files.
+2. Publication creates immutable hash-addressed targets and numbered metadata before replacing
+   the timestamp conditionally. A stale release or concurrent timestamp change fails the job.
+3. Install a new package. The GitHub release includes a Linux `install.sh` pinned to that
+   release's binaries, as well as the Homebrew cask. Verify those links, then verify that a
+   fresh install accepts a higher-version ML-DSA release.
+4. Check the first scheduled refresh. Snapshot and timestamp expire after seven days.
+   Targets expire after 90 days and are renewed within 30 days of expiry. For expired online
+   metadata, run the manual workflow with `recover_expired_repository` enabled. The offline
+   root has a separate 30-day alert. Track production verification in
+   [issue #201](https://github.com/QuesmaOrg/quesma-shipper/issues/201).
 
 ## Friendly download URLs
 

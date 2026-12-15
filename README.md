@@ -1,6 +1,6 @@
 # Quesma Shipper
 
-[![version](https://img.shields.io/badge/version-0.0.3-blue)](#developer-install-the-shipper-each-machine)
+[![version](https://img.shields.io/badge/version-1.0.0-blue)](#developer-install-the-shipper-each-machine)
 
 Quesma Shipper collects the session files that AI coding agents write on developer machines,
 redacts the secrets and personal data its rules detect in transcripts and context files, encrypts
@@ -26,12 +26,12 @@ one of their private keys can decrypt it: your custodians' and, if you turn Ques
 Quesma's. Account and usage records are encrypted but not scrubbed.
 
 Supported agents: Claude Code, Codex, Cursor, GitHub Copilot (the Copilot CLI and Copilot Chat in
-VS Code), Pi\*, OpenCode\*, Hermes\*. Supported platforms: macOS 13 or newer, Linux, Windows 10
+VS Code), Pi\*, OpenCode\*, Hermes\*, Antigravity\*. Supported platforms: macOS 13 or newer, Linux, Windows 10
 1809 or newer. The project is pre-1.0: the wire protocol, the configuration format and the object
 naming are pinned by tests but can still change between minor releases.
 
 \* Experimental. We actively run and test Claude Code, Codex, and Cursor.
-Pi, OpenCode, and Hermes support may change or be withdrawn.
+Pi, OpenCode, Hermes, and Antigravity support may change or be withdrawn.
 
 OpenCode collection requires a SQLite-backed store: V1 layouts with `session`,
 `message`, and `part`, or V2 layouts with `session_v2` and `session_message`
@@ -184,7 +184,7 @@ no cloud account: [On one machine](fleet-manager/README.md#on-one-machine).
    Windows setup also offer an administrator-managed all-users installation.
    - macOS: `brew install --cask quesmaorg/tap/quesma-shipper`, or the signed
      [quesma-shipper-macos-universal.pkg](https://updates.quesma.dev/download/quesma-shipper-macos-universal.pkg)
-   - Linux: `curl -fsSLO https://raw.githubusercontent.com/QuesmaOrg/quesma-shipper/main/src/packaging/linux/install.sh && sh install.sh`
+   - Linux: `curl -fsSLO https://github.com/QuesmaOrg/quesma-shipper/releases/latest/download/install.sh && sh install.sh`
    - Windows: run [QuesmaShipperSetup-amd64.exe](https://updates.quesma.dev/download/QuesmaShipperSetup-amd64.exe)
      (x64) or [QuesmaShipperSetup-arm64.exe](https://updates.quesma.dev/download/QuesmaShipperSetup-arm64.exe) (Arm)
 

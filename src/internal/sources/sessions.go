@@ -34,6 +34,8 @@ func (sessionDispatch) Discover(req Request) (Discovery, error) {
 		return opencodeToolOutputs{}.Discover(req)
 	case "hermes_sessions":
 		return discoverSessions(req, sqliteread.HermesSessions{})
+	case "antigravity_sessions":
+		return antigravitySessions{}.Discover(req)
 	default:
 		return Discovery{}, fmt.Errorf("unknown session collector %q", req.Source.Emit)
 	}

@@ -1,0 +1,17 @@
+spec_version: 1
+family: shipper
+display_name: Quesma Shipper
+sources:
+  - id: shipper-untracked
+    description: >-
+      One record per folder marked as not tracked with a .notrajectories file: a random id,
+      any text written in that file as the reason (at most 1024 bytes), when the mark was first
+      seen and whether it still holds. Not the folder's path, its git remotes or anything else
+      from inside it.
+    gather: metadata_only
+    # Scrubbed like any source: the reason is text a developer typed. jsonl makes the scrubber
+    # read the record as JSON, where its random id is exempt from the entropy rule.
+    artifact_class: context
+    emit: untracked
+    sniff:
+      kind: jsonl

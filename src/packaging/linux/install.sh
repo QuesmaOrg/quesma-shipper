@@ -3,6 +3,10 @@
 # Re-running upgrades and keeps the login. Usage: install.sh [token --server URL] [--no-service]
 set -eu
 
+bootstrap_name=shipper
+bootstrap_amd64=e15ae94795e1f8f00523a3874930b12494be0d568d67405e65abb59d323497ef
+bootstrap_arm64=70d4d4f9e96bd4356eb8fffcb76422e5925b757c1f56bd1c8254fe7f39ace4ea
+
 main() {
 	BIN_DIR=$HOME/.local/bin
 	STATE_DIR=${XDG_STATE_HOME:-$HOME/.local/state}/trajectory-shipper
@@ -47,9 +51,9 @@ main() {
 	if [ -n "$logged_in" ]; then
 		say "already logged in, keeping it"
 	elif [ -n "$TOKEN" ]; then
-		"$bin" login --server "$SERVER" "$TOKEN"
+		SHIPPER_AUTH_KEY="$TOKEN" "$bin" login --server "$SERVER"
 	else
-		say "not enrolled; run \`$bin login <token> --server URL\`"
+		say "not enrolled; run \`SHIPPER_AUTH_KEY=<token> $bin login --server URL\`"
 	fi
 	[ -n "$NO_SERVICE" ] || "$bin" postinstall >/dev/null
 
@@ -72,12 +76,10 @@ download() {
 	linux) ;;
 	*) die "unsupported OS $os" ;;
 	esac
-	# The bootstrap keeps its published target name; after launch its TUF client follows the
-	# release manifest to quesma-shipper-* assets. Removing this target would strand old scripts.
-	asset=shipper-$os-$arch
-	case $os/$arch in
-	linux/amd64) want=e15ae94795e1f8f00523a3874930b12494be0d568d67405e65abb59d323497ef ;;
-	linux/arm64) want=70d4d4f9e96bd4356eb8fffcb76422e5925b757c1f56bd1c8254fe7f39ace4ea ;;
+	asset=$bootstrap_name-$os-$arch
+	case $arch in
+	amd64) want=$bootstrap_amd64 ;;
+	arm64) want=$bootstrap_arm64 ;;
 	esac
 	base=https://updates.quesma.dev/targets
 
@@ -94,8 +96,10 @@ usage() {
 Installs or upgrades quesma-shipper into ~/.local/bin and turns on its background service.
 
   install.sh                    install or upgrade; an existing login is kept
+  SHIPPER_AUTH_KEY=<token> install.sh --server URL
+                                install and log in without exposing the token on argv
   install.sh <token> --server URL
-                                install and log in
+                                install and log in (token passed via SHIPPER_AUTH_KEY to login)
   install.sh --from PATH        install a local build instead of a release
   install.sh --no-service       skip the background service
   install.sh --bin-dir DIR      somewhere other than ~/.local/bin

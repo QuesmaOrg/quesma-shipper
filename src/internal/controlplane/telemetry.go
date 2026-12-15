@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -102,7 +101,7 @@ func (c *Client) SubmitTelemetry(ctx context.Context, path, batchID string, issu
 		return err
 	}
 	// Read only on a failure status: an accepted submission answers with nothing worth allocating.
-	reason := func() string { return truncate(strings.TrimSpace(string(raw)), 200) }
+	reason := func() string { return sanitizeErrorBody(raw, 200) }
 
 	switch {
 	case status/100 == 2:

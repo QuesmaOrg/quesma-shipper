@@ -209,6 +209,66 @@ type versionlessMemoryStore struct{ *memoryStore }
 
 func (versionlessMemoryStore) cannotVersion() bool { return true }
 
+func TestInviteReleaseDuringEnrollmentPreventsDualActivation(t *testing.T) {
+	manager, _ := testManager(t)
+	ctx := context.Background()
+	token, err := manager.CreateInvite(ctx, manager.time().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, inviteID, _ := organizationToken(token)
+	first := testInstall(t, uuid.NewString(), "first")
+	second := testInstall(t, uuid.NewString(), "second")
+
+	// ReleaseInvite runs right after the first install reserves the invite (before its install
+	// record exists), then a second install claims and completes enrollment. The first install's
+	// in-flight EnrollInvite must refuse to spend/activate.
+	manager.transition = func(name string) error {
+		if name == "reserved" {
+			manager.transition = nil
+			if err := manager.ReleaseInvite(ctx, inviteID); err != nil {
+				return err
+			}
+			return manager.EnrollInvite(ctx, token, second)
+		}
+		return nil
+	}
+	if err := manager.EnrollInvite(ctx, token, first); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("first install after release: got %v, want ErrForbidden", err)
+	}
+	if _, err := manager.LoadActiveInstall(ctx, second.InstallID); err != nil {
+		t.Fatalf("second install should be active: %v", err)
+	}
+	if _, err := manager.LoadActiveInstall(ctx, first.InstallID); !errors.Is(err, ErrUnknownInstall) {
+		t.Fatalf("first install must remain pending/unusable: got %v, want ErrUnknownInstall", err)
+	}
+}
+
+func TestInviteRevocationBeforeSpendBlocksActivation(t *testing.T) {
+	manager, _ := testManager(t)
+	ctx := context.Background()
+	token, err := manager.CreateInvite(ctx, manager.time().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, inviteID, _ := organizationToken(token)
+	install := testInstall(t, uuid.NewString(), "revoked-mid-flight")
+
+	manager.transition = func(name string) error {
+		if name == "install-created" {
+			manager.transition = nil
+			return manager.RevokeInvite(ctx, inviteID)
+		}
+		return nil
+	}
+	if err := manager.EnrollInvite(ctx, token, install); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("revoked invite mid-enrollment: got %v, want ErrForbidden", err)
+	}
+	if _, err := manager.LoadActiveInstall(ctx, install.InstallID); !errors.Is(err, ErrUnknownInstall) {
+		t.Fatalf("install must not activate after invite revocation: got %v, want ErrUnknownInstall", err)
+	}
+}
+
 func TestInitRequiresVersioningAndValidRecipients(t *testing.T) {
 	manager, store := testManager(t)
 	store.versioning = false

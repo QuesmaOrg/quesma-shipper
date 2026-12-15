@@ -250,11 +250,11 @@ func isASCII(s string) bool {
 // line that does not parse is NOT an error but raw-text scanned and counted in
 // LinesRawScanned, which is what lets a torn tail still ship.
 func (s *Scrubber) Scrub(payload []byte, hint Hint) (Result, error) {
-	return s.scrub(payload, hint, true)
+	return s.scrub(payload, hint, true, true)
 }
 
-func (s *Scrubber) scrub(payload []byte, hint Hint, first bool) (Result, error) {
-	if kind := opaqueKind(payload); first && kind != "" {
+func (s *Scrubber) scrub(payload []byte, hint Hint, first, wholeDoc bool) (Result, error) {
+	if kind := formats.OpaqueKind(payload); first && kind != "" {
 		return Result{}, fmt.Errorf("scrub refused: %s payload", kind)
 	}
 	started := time.Now()
@@ -266,29 +266,58 @@ func (s *Scrubber) scrub(payload []byte, hint Hint, first bool) (Result, error) 
 	}
 	// One Scrubber serves many goroutines, so no per-value state may live on it.
 	var scan packs.ValueScan
+	var walker jsonWalker
 	if !hint.JSONL {
+		if looksLikeJSONBytes(payload) {
+			handled, err := s.tryWalkWholeJSON(payload, hint.Family, &res, &scan, &walker)
+			if err != nil {
+				return Result{}, err
+			}
+			if handled {
+				return res, nil
+			}
+		}
 		res.Out = Scrubbed{b: []byte(s.scrubRawText(string(payload), &res, &scan)), via: viaScrubber}
 		res.ScanMode = ScanModeRawText
 		res.LinesRawScanned = 1
 		return res, nil
 	}
 
-	var walker jsonWalker
 	// Copy on first change: a file with no secret ships the input slice itself.
 	var out []byte
+	ensureOutput := func(at int) {
+		if out == nil {
+			out = make([]byte, 0, len(payload))
+			out = append(out, payload[:at]...)
+		}
+	}
+	// Coalesce consecutive non-JSON lines so multi-line blocks (e.g. PEM keys) are not split.
+	rawStart, rawEnd := -1, 0
+	flushRaw := func() {
+		if rawStart < 0 {
+			return
+		}
+		chunk := payload[rawStart:rawEnd]
+		text := string(chunk)
+		scrubbed := s.scrubRawText(text, &res, &scan)
+		if scrubbed != text {
+			ensureOutput(rawStart)
+			out = append(out, scrubbed...)
+		} else if out != nil {
+			out = append(out, chunk...)
+		}
+		rawStart = -1
+	}
 
 	for rest := payload; len(rest) > 0; {
 		lineStart := len(payload) - len(rest)
-		ensureOutput := func() {
-			if out == nil {
-				out = make([]byte, 0, len(payload))
-				out = append(out, payload[:lineStart]...)
-			}
-		}
 		var body, ending []byte
 		body, ending, rest = nextLine(rest)
+		lineEnd := len(payload) - len(rest)
 		if len(bytes.TrimSpace(body)) == 0 {
-			if out != nil {
+			if rawStart >= 0 {
+				rawEnd = lineEnd
+			} else if out != nil {
 				out = append(out, body...)
 				out = append(out, ending...)
 			}
@@ -301,10 +330,11 @@ func (s *Scrubber) scrub(payload []byte, hint Hint, first bool) (Result, error) 
 			return Result{}, fmt.Errorf("scrub engine: %w", walkErr)
 		}
 		if walkErr == nil {
+			flushRaw()
 			res.LinesParsed++
 			res.record(walker.redacted, walker.hits)
 			if len(walker.edits) > 0 {
-				ensureOutput()
+				ensureOutput(lineStart)
 				var err error
 				out, err = walker.appendTo(out, body)
 				if err != nil {
@@ -313,22 +343,28 @@ func (s *Scrubber) scrub(payload []byte, hint Hint, first bool) (Result, error) 
 			} else if out != nil {
 				out = append(out, body...)
 			}
+			if out != nil {
+				out = append(out, ending...)
+			}
 		} else {
+			if wholeDoc && res.LinesParsed == 0 && rawStart < 0 && len(rest) > 0 && looksLikeJSONBytes(payload) {
+				handled, err := s.tryWalkWholeJSON(payload, hint.Family, &res, &scan, &walker)
+				if err != nil {
+					return Result{}, err
+				}
+				if handled {
+					return res, nil
+				}
+			}
 			// Syntax errors, torn tails and over-deep records belong to the raw scanner.
 			res.LinesRawScanned++
-			text := string(body)
-			scrubbed := s.scrubRawText(text, &res, &scan)
-			if scrubbed != text {
-				ensureOutput()
-				out = append(out, scrubbed...)
-			} else if out != nil {
-				out = append(out, body...)
+			if rawStart < 0 {
+				rawStart = lineStart
 			}
-		}
-		if out != nil {
-			out = append(out, ending...)
+			rawEnd = lineEnd
 		}
 	}
+	flushRaw()
 
 	switch {
 	case res.LinesRawScanned > 0 && res.LinesParsed > 0:
@@ -343,39 +379,38 @@ func (s *Scrubber) scrub(payload []byte, hint Hint, first bool) (Result, error) 
 	return res, nil
 }
 
+func looksLikeJSONBytes(b []byte) bool {
+	trimmed := bytes.TrimLeft(b, " \t\r\n")
+	return len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[')
+}
+
+func (s *Scrubber) tryWalkWholeJSON(payload []byte, family string, res *Result, scan *packs.ValueScan, walker *jsonWalker) (bool, error) {
+	walker.reset(s, family, scan, payload)
+	// The raw-text scan this replaces read the numbers too: {"card": 4111111111111111} must not ship.
+	walker.scanNumbers = true
+	walkErr := walker.walkLine()
+	walker.scanNumbers = false
+	if errors.Is(walkErr, errEmbeddedEdit) {
+		return false, fmt.Errorf("scrub engine: %w", walkErr)
+	}
+	if walkErr != nil {
+		return false, nil
+	}
+	res.LinesParsed = 1
+	res.record(walker.redacted, walker.hits)
+	out := payload
+	if len(walker.edits) > 0 {
+		var err error
+		out, err = walker.appendTo(nil, payload)
+		if err != nil {
+			return false, fmt.Errorf("scrub engine: apply JSON redaction spans: %w", err)
+		}
+	}
+	res.Out = Scrubbed{b: out, via: viaScrubber}
+	return true, nil
+}
+
 const viaScrubber = "scrubber"
-
-// opaqueKind names a payload the scanners cannot see into by its magic header: a compressed or
-// database file. Every text pattern passes such bytes untouched, so scrubbing them would report a
-// clean ledger over content nothing read.
-func opaqueKind(payload []byte) string {
-	switch {
-	case bytes.HasPrefix(payload, []byte{0x28, 0xb5, 0x2f, 0xfd}):
-		return "zstd"
-	case bytes.HasPrefix(payload, []byte{0x1f, 0x8b}):
-		return "gzip"
-	case bytes.HasPrefix(payload, []byte("PK\x03\x04")), bytes.HasPrefix(payload, []byte("PK\x05\x06")),
-		bytes.HasPrefix(payload, []byte("PK\x07\x08")):
-		return "zip"
-	case isBzip2(payload):
-		return "bzip2"
-	case bytes.HasPrefix(payload, []byte("\xfd7zXZ\x00")):
-		return "xz"
-	case bytes.HasPrefix(payload, []byte("SQLite format 3\x00")):
-		return "sqlite"
-	}
-	return ""
-}
-
-// isBzip2 wants the block or end-of-stream magic after "BZh<level>", so text that merely starts
-// with "BZh" is not refused.
-func isBzip2(p []byte) bool {
-	if len(p) < 10 || !bytes.HasPrefix(p, []byte("BZh")) || p[3] < '1' || p[3] > '9' {
-		return false
-	}
-	return bytes.Equal(p[4:10], []byte("\x31\x41\x59\x26\x53\x59")) ||
-		bytes.Equal(p[4:10], []byte("\x17\x72\x45\x38\x50\x90"))
-}
 
 // scrubRawText scans a payload that is not JSON, or failed to parse, with the pattern
 // packs and structural rewriters only. Heuristics are deliberately absent: with no field

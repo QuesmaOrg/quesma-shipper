@@ -13,7 +13,11 @@ import (
 )
 
 const stubShipper = `#!/bin/sh
-echo "$@" >> "$SHIPPER_STUB_LOG"
+if [ -n "${SHIPPER_AUTH_KEY:-}" ]; then
+  echo "$* [env:SHIPPER_AUTH_KEY=$SHIPPER_AUTH_KEY]" >> "$SHIPPER_STUB_LOG"
+else
+  echo "$@" >> "$SHIPPER_STUB_LOG"
+fi
 [ "$1" = --version ] && echo "quesma-shipper 0.0.0-stub"
 exit 0
 `
@@ -88,7 +92,7 @@ func TestInstallScriptPlacesALocalBinaryAndLogsIn(t *testing.T) {
 	}
 	if calls := stubCalls(t, w); !slices.Equal(calls, []string{
 		"--version",
-		"login --server http://cp.example inv-1",
+		"login --server http://cp.example [env:SHIPPER_AUTH_KEY=inv-1]",
 		"postinstall",
 	}) {
 		t.Errorf("stub calls = %v\n%s", calls, out)

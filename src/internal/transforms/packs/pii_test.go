@@ -47,9 +47,16 @@ func compareScannerAndRegex(t *testing.T, r *Rule, value string) {
 	t.Helper()
 
 	// Candidates first: the spans before the checksum, where leftmost-first and non-overlap live.
+	// A rescan rule's candidates are the regex's match at every word start instead.
 	var want [][]int
-	for _, loc := range r.re.FindAllStringIndex(value, -1) {
-		want = append(want, loc)
+	if r.rescan {
+		for _, s := range r.wordStartMatches(value) {
+			want = append(want, []int{s.Start, s.End})
+		}
+	} else {
+		for _, loc := range r.re.FindAllStringIndex(value, -1) {
+			want = append(want, loc)
+		}
 	}
 	var got [][]int
 	for _, s := range scanCandidates(r, value) {
@@ -89,7 +96,14 @@ func TestPIIScannersAgreeWithTheirRegexOnEdges(t *testing.T) {
 		"DE893704004405320130001111111111111", "GB82WEST12345698765432",
 		"de89370400440532013000", "DE8937040044053201300", "XX00XXXXXXXXXXX",
 		"DE89370400440532013000_", "_DE89370400440532013000",
-		"DE89 3704 0044 0532 0130 00", "AB12CDEFGHIJKLMNO",
+		"DE89 3704 0044 0532 0130 00", "de89 3704 0044 0532 0130 00",
+		"DE89 3704 0044 0532 0130 00 ok", "PL61 1090 1014 0000 0712 1981 2874 paid",
+		"pg16 DE89370400440532013000", "target es2015 then DE89370400440532013000",
+		"DE89 3704 0044 0532 0130 00 FR76 3000 6000 0112 3456 7890 189",
+		"DE89 3704 0044 0532 0130 00 GB82 WEST 1234 5698 7654 32",
+		"4111 1111 1111 1111 123", "4111111111111111 123", "4111-1111-1111-1111 123",
+		"4111 1111 1111 1111 12/28", "3782 822463 10005 1234",
+		"AB12CDEFGHIJKLMNO",
 		"AB12CDEFGHIJKLM", "AB12CDEFGHIJKL", "A1B2CDEFGHIJKLMNO",
 		"12ABCDEFGHIJKLMNO", "AB1CDEFGHIJKLMNOP",
 		strings.Repeat("9", 40), strings.Repeat("9 ", 40), strings.Repeat("9-", 40),
@@ -129,8 +143,8 @@ func TestPIIScannerRejectsACaptureGroup(t *testing.T) {
 
 var piiFragments = []string{
 	"0", "1", "9", " ", "-", "_", "x", "X", "A", "z", ".", ",", "/", ":", "\n", "\t",
-	"é", "\xff", "\x80", "AB12", "12", "00", "DE89", "1111", "9 9", "9-9", "  ", "--",
-	"4111111111111111", "44051401359", "DE89370400440532013000",
+	"é", "\xff", "\x80", "AB12", "12", "00", "DE89", "de89", "3704", "west", "ok", "1111", "9 9", "9-9", "  ", "--",
+	"4111111111111111", "44051401359", "DE89370400440532013000", "de89 3704 0044 0532 0130 00",
 	"123456789012345678901234567890", "__REDACTED:card-pan__",
 }
 
@@ -189,8 +203,22 @@ func TestPIIScannersFindTheCanonicalIdentifiers(t *testing.T) {
 		{"card-pan", "card 4111111111111111 on file", "4111111111111111"},
 		{"card-pan", "card 4111 1111 1111 1111 on file", "4111 1111 1111 1111"},
 		{"card-pan", "card 4111-1111-1111-1111.", "4111-1111-1111-1111"},
+		{"card-pan", "pay 4111 1111 1111 1111 123 now", "4111 1111 1111 1111"},
+		{"card-pan", "pay 4111111111111111 123 now", "4111111111111111"},
+		{"card-pan", "pay 4111-1111-1111-1111 123 now", "4111-1111-1111-1111"},
+		{"card-pan", "exp 4111 1111 1111 1111 12/28", "4111 1111 1111 1111"},
+		{"card-pan", "exp 4111111111111111 12/28", "4111111111111111"},
+		{"card-pan", "exp 4111 1111 1111 1111 12 28", "4111 1111 1111 1111"},
+		{"card-pan", "amex 3782 822463 10005 1234", "3782 822463 10005"},
 		{"pesel", "pesel 44051401359 ok", "44051401359"},
 		{"iban", "iban DE89370400440532013000 ok", "DE89370400440532013000"},
+		{"iban", "iban DE89 3704 0044 0532 0130 00 ok", "DE89 3704 0044 0532 0130 00"},
+		{"iban", "iban de89370400440532013000 ok", "de89370400440532013000"},
+		{"iban", "iban de89 3704 0044 0532 0130 00 ok", "de89 3704 0044 0532 0130 00"},
+		{"iban", "iban gb82 west 1234 5698 7654 32 ok", "gb82 west 1234 5698 7654 32"},
+		{"iban", "wire PL61 1090 1014 0000 0712 1981 2874 paid today", "PL61 1090 1014 0000 0712 1981 2874"},
+		{"iban", "pg16 DE89370400440532013000", "DE89370400440532013000"},
+		{"iban", "target es2015 then DE89370400440532013000", "DE89370400440532013000"},
 		{"email", "mail jane@example.com now", "jane@example.com"},
 		{"email", "<a.b+tag@sub.example.co.uk>", "a.b+tag@sub.example.co.uk"},
 	}
@@ -201,6 +229,29 @@ func TestPIIScannersFindTheCanonicalIdentifiers(t *testing.T) {
 		}
 		if got := tc.value[spans[0].Start:spans[0].End]; got != tc.want {
 			t.Errorf("%s on %q: span %q, want %q", tc.rule, tc.value, got, tc.want)
+		}
+	}
+}
+
+// Two spaced IBANs one space apart: the first one's greedy span runs into the second, and the
+// second is found from the first one's resolved end.
+func TestIBANNextToIBANIsFound(t *testing.T) {
+	var iban *Rule
+	for _, r := range piiScannerRules(t) {
+		if r.id == "iban" {
+			iban = r
+		}
+	}
+	for value, want := range map[string][]string{
+		"DE89 3704 0044 0532 0130 00 FR76 3000 6000 0112 3456 7890 189": {"DE89 3704 0044 0532 0130 00", "FR76 3000 6000 0112 3456 7890 189"},
+		"DE89 3704 0044 0532 0130 00 GB82 WEST 1234 5698 7654 32":       {"DE89 3704 0044 0532 0130 00", "GB82 WEST 1234 5698 7654 32"},
+	} {
+		var got []string
+		for _, sp := range iban.MatchScanned(value) {
+			got = append(got, value[sp.Start:sp.End])
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("iban on %q: %q, want %q", value, got, want)
 		}
 	}
 }

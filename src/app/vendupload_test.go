@@ -405,6 +405,33 @@ func TestASingleAttemptContextIsNotRetried(t *testing.T) {
 	}
 }
 
+func TestToPreparedUploadDropsOutOfGrammarAgentVersion(t *testing.T) {
+	bad := engine.PreparedObject{
+		ObjectID:   "obj-1",
+		Key:        "v1/organization=acme/install=3f2504e0-4f89-41d3-9a0c-0305e82c3301/mirror/source=codex-rollouts/" + strings.Repeat("a", 64) + ".age",
+		SourceHash: strings.Repeat("b", 64),
+		Metadata: map[string]string{
+			"manifest-version": "1",
+			"source-id":        "codex-rollouts",
+			"shipped-hash":     strings.Repeat("c", 64),
+			"artifact-class":   "trajectory",
+			"agent-version":    "1.0.0\nbad",
+		},
+	}
+	reqMd, dropped, err := uploadMetadata(bad.Metadata)
+	if err != nil || reqMd.AgentVersion != "" || len(dropped) != 1 {
+		t.Fatalf("uploadMetadata = (%+v, %v, %v)", reqMd, dropped, err)
+	}
+	prep := toPreparedUpload(bad)
+	if _, exists := prep.Metadata["agent-version"]; exists {
+		t.Fatalf("toPreparedUpload retained out-of-grammar agent-version: %v", prep.Metadata)
+	}
+	// Original metadata map on the PreparedObject must not be mutated.
+	if bad.Metadata["agent-version"] != "1.0.0\nbad" {
+		t.Fatalf("original metadata mutated: %v", bad.Metadata)
+	}
+}
+
 func closedAddr(t *testing.T) string {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")

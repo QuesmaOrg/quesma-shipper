@@ -12,6 +12,11 @@ versioning. Wire versions (`/v1/`, `/v2/`) are immutable and are not tracked by 
   version, is a valid sink. Without versioning, a concurrent or repeated write of one key replaces
   the earlier object instead of keeping it as a version. No schema or fixture bytes change.
 
+- Accept both X25519 (`age1…`) and post-quantum hybrid (`age1pq1…`, 1959 chars) public age
+  recipients in the `/v1/enroll` request and served config document schemas. Strictly additive; all
+  existing schemas and golden fixtures remain valid. Deploy readers, then shippers, before serving
+  post-quantum recipients from Fleet Manager.
+
 - State that the "no writer lease" safety argument holds for the bucket's noncurrent-version
   retention, seven days under the Fleet Manager templates: a concurrent writer's overwrite can be
   recovered from the earlier version within that window only. No wire, schema or fixture bytes

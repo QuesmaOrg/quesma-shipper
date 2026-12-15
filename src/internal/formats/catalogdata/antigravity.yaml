@@ -1,0 +1,18 @@
+spec_version: 1
+family: antigravity
+display_name: Antigravity
+sources:
+  - id: antigravity-sessions
+    description: Antigravity agent session transcripts with workspace and subagent metadata.
+    gather: sidecar
+    emit: antigravity_sessions
+    artifact_class: trajectory
+    roots:
+      - $ANTIGRAVITY_DATA_DIR
+      - ~/.gemini/antigravity
+    include:
+      - "brain/*/.system_generated/logs/transcript_full.jsonl"
+      - "brain/*/.system_generated/logs/transcript.jsonl"
+    max_file_bytes: 67108864
+    sniff:
+      kind: jsonl
