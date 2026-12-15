@@ -94,12 +94,13 @@ var CompiledDeny = []string{
 }
 
 type List struct {
+	home     string
 	patterns []string
 }
 
 // New expands ~ and $VAR. Entries whose variable is unset (e.g. $APPDATA outside Windows) are dropped.
 func New(home string) *List {
-	d := &List{}
+	d := &List{home: home}
 	env := Env{Home: home, Lookup: os.LookupEnv}
 	seen := map[string]bool{}
 	for _, p := range CompiledDeny {
