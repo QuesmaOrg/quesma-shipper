@@ -8,6 +8,10 @@ versioning. Wire versions (`/v1/`, `/v2/`) are immutable and are not tracked by 
 
 ### Changed
 
+- Bucket versioning is recommended rather than mandatory, so a Cloudflare R2 bucket, which cannot
+  version, is a valid sink. Without versioning, a concurrent or repeated write of one key replaces
+  the earlier object instead of keeping it as a version. No schema or fixture bytes change.
+
 - Accept both X25519 (`age1…`) and post-quantum hybrid (`age1pq1…`, 1959 chars) public age
   recipients in the `/v1/enroll` request and served config document schemas. Strictly additive; all
   existing schemas and golden fixtures remain valid. Deploy readers, then shippers, before serving
