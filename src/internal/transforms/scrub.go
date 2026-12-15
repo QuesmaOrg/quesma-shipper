@@ -7,7 +7,6 @@ package transforms
 import (
 	"bytes"
 	"cmp"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -92,10 +91,6 @@ func DefaultConfig() Config {
 		Entropy:        DefaultEntropyConfig(),
 	}
 }
-
-// base64MinLength is the floor below which a speculative decode is not worth it. A
-// constant, not a setting: a setting that reads as tunable invites tuning it below the floor.
-const base64MinLength = 32
 
 // Scrubber is a compiled, reusable redaction engine.
 type Scrubber struct {
@@ -250,10 +245,10 @@ func isASCII(s string) bool {
 // line that does not parse is NOT an error but raw-text scanned and counted in
 // LinesRawScanned, which is what lets a torn tail still ship.
 func (s *Scrubber) Scrub(payload []byte, hint Hint) (Result, error) {
-	return s.scrub(payload, hint, true)
+	return s.scrub(payload, hint, true, true)
 }
 
-func (s *Scrubber) scrub(payload []byte, hint Hint, first bool) (Result, error) {
+func (s *Scrubber) scrub(payload []byte, hint Hint, first, wholeDoc bool) (Result, error) {
 	if kind := formats.OpaqueKind(payload); first && kind != "" {
 		return Result{}, fmt.Errorf("scrub refused: %s payload", kind)
 	}
@@ -266,29 +261,58 @@ func (s *Scrubber) scrub(payload []byte, hint Hint, first bool) (Result, error) 
 	}
 	// One Scrubber serves many goroutines, so no per-value state may live on it.
 	var scan packs.ValueScan
+	var walker jsonWalker
 	if !hint.JSONL {
+		if looksLikeJSONBytes(payload) {
+			handled, err := s.tryWalkWholeJSON(payload, hint.Family, &res, &scan, &walker)
+			if err != nil {
+				return Result{}, err
+			}
+			if handled {
+				return res, nil
+			}
+		}
 		res.Out = Scrubbed{b: []byte(s.scrubRawText(string(payload), &res, &scan)), via: viaScrubber}
 		res.ScanMode = ScanModeRawText
 		res.LinesRawScanned = 1
 		return res, nil
 	}
 
-	var walker jsonWalker
 	// Copy on first change: a file with no secret ships the input slice itself.
 	var out []byte
+	ensureOutput := func(at int) {
+		if out == nil {
+			out = make([]byte, 0, len(payload))
+			out = append(out, payload[:at]...)
+		}
+	}
+	// Coalesce consecutive non-JSON lines so multi-line blocks (e.g. PEM keys) are not split.
+	rawStart, rawEnd := -1, 0
+	flushRaw := func() {
+		if rawStart < 0 {
+			return
+		}
+		chunk := payload[rawStart:rawEnd]
+		text := string(chunk)
+		scrubbed := s.scrubRawText(text, &res, &scan)
+		if scrubbed != text {
+			ensureOutput(rawStart)
+			out = append(out, scrubbed...)
+		} else if out != nil {
+			out = append(out, chunk...)
+		}
+		rawStart = -1
+	}
 
 	for rest := payload; len(rest) > 0; {
 		lineStart := len(payload) - len(rest)
-		ensureOutput := func() {
-			if out == nil {
-				out = make([]byte, 0, len(payload))
-				out = append(out, payload[:lineStart]...)
-			}
-		}
 		var body, ending []byte
 		body, ending, rest = nextLine(rest)
+		lineEnd := len(payload) - len(rest)
 		if len(bytes.TrimSpace(body)) == 0 {
-			if out != nil {
+			if rawStart >= 0 {
+				rawEnd = lineEnd
+			} else if out != nil {
 				out = append(out, body...)
 				out = append(out, ending...)
 			}
@@ -301,10 +325,11 @@ func (s *Scrubber) scrub(payload []byte, hint Hint, first bool) (Result, error) 
 			return Result{}, fmt.Errorf("scrub engine: %w", walkErr)
 		}
 		if walkErr == nil {
+			flushRaw()
 			res.LinesParsed++
 			res.record(walker.redacted, walker.hits)
 			if len(walker.edits) > 0 {
-				ensureOutput()
+				ensureOutput(lineStart)
 				var err error
 				out, err = walker.appendTo(out, body)
 				if err != nil {
@@ -313,22 +338,28 @@ func (s *Scrubber) scrub(payload []byte, hint Hint, first bool) (Result, error) 
 			} else if out != nil {
 				out = append(out, body...)
 			}
+			if out != nil {
+				out = append(out, ending...)
+			}
 		} else {
+			if wholeDoc && res.LinesParsed == 0 && rawStart < 0 && len(rest) > 0 && looksLikeJSONBytes(payload) {
+				handled, err := s.tryWalkWholeJSON(payload, hint.Family, &res, &scan, &walker)
+				if err != nil {
+					return Result{}, err
+				}
+				if handled {
+					return res, nil
+				}
+			}
 			// Syntax errors, torn tails and over-deep records belong to the raw scanner.
 			res.LinesRawScanned++
-			text := string(body)
-			scrubbed := s.scrubRawText(text, &res, &scan)
-			if scrubbed != text {
-				ensureOutput()
-				out = append(out, scrubbed...)
-			} else if out != nil {
-				out = append(out, body...)
+			if rawStart < 0 {
+				rawStart = lineStart
 			}
-		}
-		if out != nil {
-			out = append(out, ending...)
+			rawEnd = lineEnd
 		}
 	}
+	flushRaw()
 
 	switch {
 	case res.LinesRawScanned > 0 && res.LinesParsed > 0:
@@ -341,6 +372,37 @@ func (s *Scrubber) scrub(payload []byte, hint Hint, first bool) (Result, error) 
 	}
 	res.Out = Scrubbed{b: out, via: viaScrubber}
 	return res, nil
+}
+
+func looksLikeJSONBytes(b []byte) bool {
+	trimmed := bytes.TrimLeft(b, " \t\r\n")
+	return len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[')
+}
+
+func (s *Scrubber) tryWalkWholeJSON(payload []byte, family string, res *Result, scan *packs.ValueScan, walker *jsonWalker) (bool, error) {
+	walker.reset(s, family, scan, payload)
+	// The raw-text scan this replaces read the numbers too: {"card": 4111111111111111} must not ship.
+	walker.scanNumbers = true
+	walkErr := walker.walkLine()
+	walker.scanNumbers = false
+	if errors.Is(walkErr, errEmbeddedEdit) {
+		return false, fmt.Errorf("scrub engine: %w", walkErr)
+	}
+	if walkErr != nil {
+		return false, nil
+	}
+	res.LinesParsed = 1
+	res.record(walker.redacted, walker.hits)
+	out := payload
+	if len(walker.edits) > 0 {
+		var err error
+		out, err = walker.appendTo(nil, payload)
+		if err != nil {
+			return false, fmt.Errorf("scrub engine: apply JSON redaction spans: %w", err)
+		}
+	}
+	res.Out = Scrubbed{b: out, via: viaScrubber}
+	return true, nil
 }
 
 const viaScrubber = "scrubber"
@@ -434,16 +496,25 @@ func (s *Scrubber) planValueWith(
 		}
 	}
 
-	// One level of base64, never recursion: work stays bounded per byte. The whole
-	// encoded value goes rather than a patched re-encoding, which would rewrite bytes
-	// the shipper is supposed to preserve.
-	if len(patternSpans) == 0 && len(heuristicSpans) == 0 && len(value) >= base64MinLength {
-		if id, hit := s.base64Hit(value, scan); hit {
-			return valuePlan{
-				spans:    []replacementSpan{{Start: 0, End: len(value), Replacement: Sentinel(id)}},
-				redacted: len(value),
-				hits:     map[string]int{id: 1},
+	// One level of base64, never recursion: work stays bounded per byte. Whole-value base64
+	// still runs when only heuristics fired so a partial entropy hit on a '/'-split fragment
+	// never leaves the rest of an encoded secret exposed.
+	if len(value) >= base64MinLength {
+		wholeBase64 := false
+		if len(patternSpans) == 0 {
+			if id, whole := s.base64WholeHit(value, scan); whole {
+				wholeBase64 = true
+				if id != "" {
+					return valuePlan{
+						spans:    []replacementSpan{{Start: 0, End: len(value), Replacement: Sentinel(id)}},
+						redacted: len(value),
+						hits:     map[string]int{id: 1},
+					}
+				}
 			}
+		}
+		if !wholeBase64 {
+			patternSpans = s.appendBase64Spans(patternSpans, value, escapes, scan)
 		}
 	}
 
@@ -697,54 +768,4 @@ func pathUserReplacementSpans(value, username string, blocked []replacementSpan)
 		from = end
 	}
 	return spans, redacted
-}
-
-// base64Hit decodes one level and reports the first pattern rule that fires inside.
-func (s *Scrubber) base64Hit(value string, scan *packs.ValueScan) (string, bool) {
-	trimmed := strings.TrimSpace(value)
-	// A byte outside every base64 alphabet means all four decoders would fail, so this
-	// is the same answer without their buffers.
-	if !base64Shaped(trimmed) {
-		return "", false
-	}
-	for _, enc := range []*base64.Encoding{
-		base64.StdEncoding, base64.RawStdEncoding,
-		base64.URLEncoding, base64.RawURLEncoding,
-	} {
-		decoded, err := enc.DecodeString(trimmed)
-		if err != nil || len(decoded) == 0 {
-			continue
-		}
-		text := string(decoded)
-		seen := s.prefilter.Scan(text)
-		// Safe to reuse the caller's scratch: this answer short-circuits the rest of
-		// the ladder for the value.
-		scan.Reset(text)
-		for _, p := range s.patterns {
-			if !seen.Has(p.gate) {
-				continue
-			}
-			if found := p.m.MatchScannedIn(text, scan); len(found) > 0 {
-				return found[0].RuleID, true
-			}
-		}
-		return "", false
-	}
-	return "", false
-}
-
-// base64Shaped covers the standard and URL alphabets, padding, and the carriage return
-// the decoders skip. Deliberately permissive: only the rejection has to be sound, since
-// what passes still goes through the real decoder.
-func base64Shaped(s string) bool {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case isAlnumByte(c):
-		case c == '+', c == '/', c == '=', c == '-', c == '_', c == '\r':
-		default:
-			return false
-		}
-	}
-	return true
 }

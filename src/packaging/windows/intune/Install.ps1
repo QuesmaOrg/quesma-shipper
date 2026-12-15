@@ -6,7 +6,9 @@ param(
     [string]$Organization = 'Example Organization',
     [string]$Grant = 'REPLACE_WITH_ENROLLMENT_GRANT',
     [string]$InstallerUrl = 'https://downloads.example.com/QuesmaShipperSetup-amd64.exe',
-    [string]$InstallerPath = ''
+    [string]$InstallerPath = '',
+    [string]$InstallerSha256 = '',
+    [string]$ExpectedSigner = 'Quesma Poland Sp. z o.o.'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -45,6 +47,31 @@ function Assert-EnrollmentTarget($Status, [string]$ExpectedServer, [string]$Expe
     }
 }
 
+function Assert-InstallerIntegrity([string]$Path, [string]$Sha256, [string]$Signer) {
+    if (-not [string]::IsNullOrWhiteSpace($Sha256)) {
+        $want = $Sha256.Trim()
+        if ($want -notmatch '^[0-9A-Fa-f]{64}$') {
+            throw 'InstallerSha256 must be a 64-character hexadecimal SHA-256 digest.'
+        }
+        $actual = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+        if ($actual -ine $want) {
+            throw "Installer SHA-256 mismatch: got $actual, expected $want."
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($Signer)) {
+        throw 'ExpectedSigner must not be empty.'
+    }
+    $sig = Get-AuthenticodeSignature -LiteralPath $Path
+    if ($null -eq $sig -or $sig.Status -ne 'Valid' -or $null -eq $sig.SignerCertificate) {
+        $status = if ($sig) { $sig.Status } else { 'Unknown' }
+        throw "Installer Authenticode signature is not valid (status: $status)."
+    }
+    $cnPattern = '(^|,\s*)CN="?' + [regex]::Escape($Signer.Trim()) + '"?($|,)'
+    if ($sig.SignerCertificate.Subject -notmatch $cnPattern) {
+        throw "Installer signer '$($sig.SignerCertificate.Subject)' does not match expected publisher '$Signer'."
+    }
+}
+
 function Install-Shipper {
     $downloadDir = $null
     try {
@@ -73,7 +100,9 @@ function Install-Shipper {
                 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
                 Invoke-WebRequest -Uri $InstallerUrl -OutFile $InstallerPath -UseBasicParsing -TimeoutSec 300
             }
-            $setup = Start-Process -FilePath (Resolve-Path -LiteralPath $InstallerPath).Path -Wait -PassThru `
+            $resolvedInstaller = (Resolve-Path -LiteralPath $InstallerPath).Path
+            Assert-InstallerIntegrity $resolvedInstaller $InstallerSha256 $ExpectedSigner
+            $setup = Start-Process -FilePath $resolvedInstaller -Wait -PassThru `
                 -ArgumentList '/CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-'
             if ($setup.ExitCode -ne 0) { throw "Installer failed with exit code $($setup.ExitCode)." }
             $status = Get-ShipperStatus $exe

@@ -34,7 +34,7 @@ func TestOnlyExplicitAuthenticatedRevocationLatches(t *testing.T) {
 			defer server.Close()
 			_, key, _ := controlplane.NewDeviceKey()
 			dir := t.TempDir()
-			options := controlplane.Options{Endpoint: server.URL + "/", InstallID: "install", Organization: "acme", DeviceKey: key, StateDir: dir}
+			options := controlplane.Options{Endpoint: server.URL + "/", AllowLoopbackHTTP: true, InstallID: "install", Organization: "acme", DeviceKey: key, StateDir: dir}
 			client, _ := controlplane.New(options)
 			_, err := client.FetchConfig(context.Background(), controlplane.ConfigRequest{})
 			var revoked *controlplane.Revocation
@@ -75,7 +75,7 @@ func TestRevocationFromUploadStopsOtherEndpoints(t *testing.T) {
 	}))
 	defer server.Close()
 	_, key, _ := controlplane.NewDeviceKey()
-	client, _ := controlplane.New(controlplane.Options{Endpoint: server.URL, InstallID: "install", Organization: "acme", DeviceKey: key, StateDir: t.TempDir()})
+	client, _ := controlplane.New(controlplane.Options{Endpoint: server.URL, AllowLoopbackHTTP: true, InstallID: "install", Organization: "acme", DeviceKey: key, StateDir: t.TempDir()})
 	_, err := client.AuthorizeUploads(context.Background(), controlplane.AuthorizeRequest{WriterID: "writer", IssuedAt: time.Now(), Objects: []controlplane.UploadObject{{ObjectID: "object"}}})
 	var revoked *controlplane.Revocation
 	if !errors.As(err, &revoked) {
@@ -99,7 +99,7 @@ func TestRevocationSurvivesPersistenceFailureInMemory(t *testing.T) {
 	}))
 	defer server.Close()
 	_, key, _ := controlplane.NewDeviceKey()
-	client, _ := controlplane.New(controlplane.Options{Endpoint: server.URL, InstallID: "install", Organization: "acme", DeviceKey: key, StateDir: dir})
+	client, _ := controlplane.New(controlplane.Options{Endpoint: server.URL, AllowLoopbackHTTP: true, InstallID: "install", Organization: "acme", DeviceKey: key, StateDir: dir})
 	_, err := client.FetchConfig(context.Background(), controlplane.ConfigRequest{})
 	var revoked *controlplane.Revocation
 	if !errors.As(err, &revoked) || !errors.As(client.Revocation(), &revoked) {

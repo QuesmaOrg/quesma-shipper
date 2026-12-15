@@ -90,6 +90,8 @@ type Document struct {
 	UpdatedAt   time.Time
 	SourceSpecs map[string]string
 	Entries     map[Key]Fingerprint
+	// Untracked is the folders remembered as not tracked, sorted by Dir; a discarded document forgets them.
+	Untracked []sources.UntrackedFolder
 }
 
 // ForeignTo reports whether another install wrote this document. An unstamped one belongs to
@@ -105,6 +107,7 @@ type Store struct {
 	lock      *os.File
 	specs     map[string]string
 	entries   map[Key]Fingerprint
+	untracked []sources.UntrackedFolder
 
 	corrupt bool
 
@@ -144,16 +147,19 @@ func open(stateDir, installID string, maxBytes int64) (*Store, error) {
 	// Any document that cannot be loaded is discarded, never fatal: the archive answers for what it
 	// already holds, so an empty store costs a re-hash, and a re-upload only of what scrubs differently.
 	doc, err := load(stateDir, maxBytes)
+	var optOuts []sources.UntrackedFolder
 	if err == nil && doc.ForeignTo(installID) {
 		err = fmt.Errorf("state: %s belongs to install %s, this install is %s",
 			filepath.Join(stateDir, FileName), doc.InstallID, installID)
+		// Opt-outs outlive the install that recorded them: a re-enrolled machine keeps its marked folders.
+		optOuts = doc.Untracked
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "warning: %s could not be loaded (%v); continuing from an empty store\n", FileName, err)
-		doc = Document{SourceSpecs: map[string]string{}, Entries: map[Key]Fingerprint{}}
+		doc = Document{SourceSpecs: map[string]string{}, Entries: map[Key]Fingerprint{}, Untracked: optOuts}
 		s.corrupt = true
 	}
-	s.specs, s.entries = doc.SourceSpecs, doc.Entries
+	s.specs, s.entries, s.untracked = doc.SourceSpecs, doc.Entries, doc.Untracked
 	return s, nil
 }
 
@@ -206,7 +212,7 @@ func Prune(stateDir, installID string, dryRun bool) (removed, kept int, err erro
 // Reset forgets every fingerprint, so the next sync re-hashes the whole history and re-probes the
 // archive; bytes that scrub to what it holds come back already_present, so a reset re-uploads only
 // what the scrub rules now rewrite. The document is replaced with an empty one rather than
-// deleted, so the install id survives.
+// deleted, so the install id survives, and so do the folders remembered as not tracked.
 func Reset(stateDir, installID string, dryRun bool) (removed int, err error) {
 	return editStore(stateDir, installID, dryRun, func(s *Store) int {
 		removed := len(s.entries)
@@ -218,6 +224,26 @@ func Reset(stateDir, installID string, dryRun bool) (removed int, err error) {
 // Peek reads the document without the lock, so status and doctor never contend with a flush.
 func Peek(stateDir string) (Document, error) {
 	return load(stateDir, maxDocumentBytes)
+}
+
+// Untracked is the folders remembered as not tracked, as loaded or last stored.
+func (s *Store) Untracked() []sources.UntrackedFolder { return slices.Clone(s.untracked) }
+
+// SetUntracked stores what a run's filter remembers, replacing the document only when it changed.
+func (s *Store) SetUntracked(records []sources.UntrackedFolder) error {
+	if err := sources.ValidateUntracked(records); err != nil {
+		return fmt.Errorf("state: %s not written, the next run could not load it: untracked_folders%w",
+			filepath.Join(s.dir, FileName), err)
+	}
+	records = slices.Clone(records)
+	slices.SortFunc(records, func(a, b sources.UntrackedFolder) int { return strings.Compare(a.Dir, b.Dir) })
+	was, _ := json.Marshal(s.untracked)
+	now, _ := json.Marshal(records)
+	if len(records) == len(s.untracked) && (len(records) == 0 || string(was) == string(now)) {
+		return nil
+	}
+	s.untracked = records
+	return s.flush()
 }
 
 // Get returns a fingerprint.
@@ -293,7 +319,7 @@ func (s *Store) flush() error {
 		s.onFlush(true)
 		defer s.onFlush(false)
 	}
-	body, err := encode(s.installID, time.Now().UTC().Truncate(time.Second), s.specs, s.entries)
+	body, err := encode(s.installID, time.Now().UTC().Truncate(time.Second), s.specs, s.entries, s.untracked)
 	if err != nil {
 		return err
 	}
@@ -307,6 +333,10 @@ type wireDoc struct {
 	InstallID   string            `json:"install_id,omitempty"`
 	UpdatedAt   string            `json:"updated_at,omitempty"`
 	SourceSpecs map[string]string `json:"source_specs,omitempty"`
+
+	// Omitted when empty, so an install with no marked folder keeps its old bytes. Not additive for a rollback: an older
+	// binary fails the checksum on it and discards the store once (re-hash, uploads re-probed, deleted folders forgotten).
+	UntrackedFolders []sources.UntrackedFolder `json:"untracked_folders,omitempty"`
 
 	// A source_hash corrupted in place still parses and reads as a completed ship, which is silent
 	// permanent loss: "a lost document only costs a re-ship" holds for forgetting a ship, never for
@@ -344,9 +374,9 @@ type wireEntry struct {
 }
 
 // encode serializes deterministically: entries sorted by key, so equal state gives equal bytes.
-func encode(installID string, updatedAt time.Time, specs map[string]string, entries map[Key]Fingerprint) ([]byte, error) {
+func encode(installID string, updatedAt time.Time, specs map[string]string, entries map[Key]Fingerprint, untracked []sources.UntrackedFolder) ([]byte, error) {
 	// json.Marshal writes map keys sorted, so source_specs is deterministic too.
-	doc := wireDoc{StateSchema: StateSchema, InstallID: installID, SourceSpecs: specs, Entries: []wireEntry{}}
+	doc := wireDoc{StateSchema: StateSchema, InstallID: installID, SourceSpecs: specs, UntrackedFolders: untracked, Entries: []wireEntry{}}
 	if !updatedAt.IsZero() {
 		doc.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
 	}
@@ -446,6 +476,11 @@ func load(stateDir string, maxBytes int64) (Document, error) {
 		InstallID:   doc.InstallID,
 		SourceSpecs: doc.SourceSpecs,
 		Entries:     make(map[Key]Fingerprint, len(doc.Entries)),
+		Untracked:   doc.UntrackedFolders,
+	}
+	// One bad record fails the whole load: a partly trusted list of opt-outs is not one.
+	if err := sources.ValidateUntracked(out.Untracked); err != nil {
+		return Document{}, fmt.Errorf("state: %s: untracked_folders%w", path, err)
 	}
 	if out.SourceSpecs == nil {
 		out.SourceSpecs = map[string]string{}

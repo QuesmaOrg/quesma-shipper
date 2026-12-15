@@ -263,6 +263,7 @@ func managedEnrollmentTestState(t *testing.T) string {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
+	t.Setenv(controlplane.AllowLoopbackHTTPEnv, "1")
 	return filepath.Join(home, "state", "trajectory-shipper")
 }
 

@@ -335,10 +335,10 @@ sources:
 }
 
 // A compiled glob over names the agent chooses must not let one of them reject the config: the
-// agent wrote plans/.env, and every other source still resolves. Discovery skips the file itself.
+// agent wrote todos/.env, and every other source still resolves. Discovery skips the file itself.
 func TestACompiledIncludeReachingADeniedNameIsNotRejected(t *testing.T) {
 	home := fakeHome(t)
-	mustWrite(t, filepath.Join(home, ".claude", "plans", ".env"), "DB_PASSWORD=x\n")
+	mustWrite(t, filepath.Join(home, ".claude", "todos", ".env"), "DB_PASSWORD=x\n")
 
 	eff, err := config.Resolve(baseInput(t, home))
 	if err != nil {
@@ -358,7 +358,7 @@ func TestALayerGlobBesideTheCompiledOnesIsStillChecked(t *testing.T) {
 		config.LayeredDocument{Layer: config.LayerRemote, Doc: doc(t, `
 sources:
   - id: claude-code-context
-    include: ["plans/**", "todos/**", "**"]
+    include: ["file-history/**", "todos/**", "**"]
 `)},
 	))
 	if err == nil || !strings.Contains(err.Error(), `"**"`) {

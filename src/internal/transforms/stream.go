@@ -46,7 +46,7 @@ func (s *Scrubber) scrubTo(ctx context.Context, dst io.ReadWriteSeeker, src io.R
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		r, err := s.scrub(payload, hint, first)
+		r, err := s.scrub(payload, hint, first, false)
 		if err != nil {
 			return err
 		}

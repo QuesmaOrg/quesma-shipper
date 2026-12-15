@@ -347,6 +347,7 @@ func TestFixturesRoundTripStructs(t *testing.T) {
 // The request a fetch actually posts, with this build's real compiled catalog, satisfies the
 // schema and stays well inside the server's 1 MiB request cap.
 func TestConfigFetchPostsTheCompiledCatalog(t *testing.T) {
+	t.Setenv(controlplane.AllowLoopbackHTTPEnv, "1")
 	var body []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ = io.ReadAll(r.Body)
@@ -597,10 +598,11 @@ func TestClientReproducesGoldenAuthorizeHeader(t *testing.T) {
 	defer srv.Close()
 
 	client, err := controlplane.New(controlplane.Options{
-		Endpoint:     srv.URL,
-		InstallID:    fx.InstallID,
-		Organization: fx.Organization,
-		DeviceKey:    key,
+		Endpoint:          srv.URL,
+		AllowLoopbackHTTP: true,
+		InstallID:         fx.InstallID,
+		Organization:      fx.Organization,
+		DeviceKey:         key,
 	})
 	if err != nil {
 		t.Fatal(err)

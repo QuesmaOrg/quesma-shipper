@@ -12,7 +12,7 @@ func TestTerraformPinsVersioningAndDataPermissions(t *testing.T) {
 		required, forbidden []string
 	}{
 		{"../terraform/aws/main.tf", []string{"status = \"Enabled\"", "filter {}\n    noncurrent_version_expiration { noncurrent_days = 7 }", "TrajectoryWriteAndTagOnly", "s3:PutObject", "s3:PutObjectTagging", "s3:GetBucketVersioning", "aws_ecs_express_gateway_service", "AmazonECSInfrastructureRoleforExpressGatewayServices", "health_check_path       = \"/healthz\""},
-			[]string{"s3:GetObjectVersion", "s3:DeleteObject", "aws_lambda_", "aws_vpc", "aws_lb", "aws_security_group", "aws_ecs_service"}},
+			[]string{"s3:DeleteObject", "aws_lambda_", "aws_vpc", "aws_lb", "aws_security_group", "aws_ecs_service"}},
 		{"../terraform/gcp/main.tf", []string{"google_project_service", "versioning {", "enabled = true", "with_state                 = \"ARCHIVED\"\n      days_since_noncurrent_time = 7", "action { type = \"Delete\" }", "storage.objects.create", "storage.objects.delete", "storage.buckets.get", "serviceAccountTokenCreator", "allUsers", "path = \"/health\""},
 			[]string{"storage.objects.getIamPolicy", "storage.objects.setIamPolicy"}},
 	}
@@ -104,16 +104,28 @@ func TestTerraformExternalReaderGrantIsReadOnlyAndScoped(t *testing.T) {
 		t.Error("data_prefix no longer ends at an install's root")
 	}
 
-	// And a Deny for everything else. An Allow in a bucket policy cannot narrow a reader in the
-	// same account whose own role grants the archive prefix; only a Deny does.
+	// And a Deny for everything else, including object versions and version listing. An Allow in a
+	// bucket policy cannot narrow a reader in the same account whose own role grants the archive
+	// prefix; only a Deny does.
 	for _, required := range []string{
 		"resources = local.etl_readable_objects",
+		"sid           = \"EtlReadersNothingElse\"",
 		"effect        = \"Deny\"",
+		"actions       = [\"s3:GetObject\", \"s3:GetObjectVersion*\"]",
 		"not_resources = local.etl_readable_objects",
+		"sid       = \"EtlReadersNoVersions\"",
+		"actions   = [\"s3:ListBucketVersions\"]",
 	} {
 		if !strings.Contains(grant, required) {
 			t.Errorf("the external reader grant does not contain %q", required)
 		}
+	}
+	// s3:GetObjectVersion may appear only in the explicit Deny above, never in any Allow statement.
+	denyIdx := strings.Index(text, "sid           = \"EtlReadersNothingElse\"")
+	endGrantIdx := strings.Index(text, "resource \"aws_s3_bucket_policy\" \"etl_readers\"")
+	outsideDeny := text[:denyIdx] + text[endGrantIdx:]
+	if strings.Contains(outsideDeny, "s3:GetObjectVersion") || strings.Contains(outsideDeny, "s3:ListBucketVersions") {
+		t.Error("../terraform/aws/main.tf references version reads outside the explicit ETL Deny")
 	}
 }
 

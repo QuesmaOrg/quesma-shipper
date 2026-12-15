@@ -65,6 +65,11 @@ func managedEnrollment(read func(string) (string, error)) (string, string, error
 	if (server == "") != (grant == "") {
 		return "", "", fmt.Errorf("managed policy requires both Server and Grant")
 	}
+	if server != "" {
+		if err := common.ValidateManagedServer(server); err != nil {
+			return "", "", fmt.Errorf("managed policy: %w", err)
+		}
+	}
 	return server, grant, nil
 }
 

@@ -389,9 +389,11 @@ try {
     Assert-Installed $InitialVersion
 
     $installScript = (Resolve-Path (Join-Path $PSScriptRoot '..\intune\Install-System.ps1')).Path
+    $upgradeHash = (Get-FileHash -LiteralPath $UpgradeInstallerPath -Algorithm SHA256).Hash
     $code = Invoke-SystemProcess "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
         ('-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $installScript +
-         '" -InstallerPath "' + $UpgradeInstallerPath + '" -Version "' + $ExpectedVersion + '"')
+         '" -InstallerPath "' + $UpgradeInstallerPath + '" -Version "' + $ExpectedVersion +
+         '" -InstallerSha256 "' + $upgradeHash + '"')
     if ($code -ne 0) { throw "Intune upgrade wrapper exited $code" }
     Assert-Installed $ExpectedVersion
     $banner = & $shipperPath --version

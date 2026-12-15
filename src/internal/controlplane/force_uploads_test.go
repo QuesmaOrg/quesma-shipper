@@ -67,7 +67,7 @@ func TestForceUploadsUsesV3AndNeverFallsBack(t *testing.T) {
 				_, _ = w.Write(response)
 			}))
 			defer srv.Close()
-			client, err := controlplane.New(controlplane.Options{Endpoint: srv.URL, InstallID: fixtureInstallID, Organization: "acme", DeviceKey: key})
+			client, err := controlplane.New(controlplane.Options{Endpoint: srv.URL, AllowLoopbackHTTP: true, InstallID: fixtureInstallID, Organization: "acme", DeviceKey: key})
 			if err != nil {
 				t.Fatal(err)
 			}

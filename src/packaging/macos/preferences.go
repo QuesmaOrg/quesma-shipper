@@ -10,6 +10,8 @@ import (
 	"sync"
 
 	"github.com/ebitengine/purego"
+
+	"github.com/QuesmaOrg/quesma-shipper/packaging/common"
 )
 
 const cfUTF8 = 0x08000100
@@ -72,6 +74,11 @@ func ManagedEnrollment() (server, grant string, err error) {
 	}
 	if (server == "") != (grant == "") {
 		return "", "", fmt.Errorf("managed preferences %s require both Server and Grant", bundleIdentifier)
+	}
+	if server != "" {
+		if err := common.ValidateManagedServer(server); err != nil {
+			return "", "", fmt.Errorf("managed preferences %s: %w", bundleIdentifier, err)
+		}
 	}
 	return server, grant, nil
 }

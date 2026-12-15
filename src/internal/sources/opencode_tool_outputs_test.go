@@ -23,7 +23,7 @@ func spillRequest(t testing.TB, root string) Request {
 	spill, _ := c.Source("opencode-tool-outputs")
 	transcripts, _ := c.Source("opencode-sessions")
 	return Request{Source: Resolved{Source: spill, Root: root, Enabled: true},
-		All: []Resolved{{Source: transcripts, Root: root, Enabled: true}}, Ignore: c.RepoFilter()}
+		All: []Resolved{{Source: transcripts, Root: root, Enabled: true}}, Ignore: c.RepoFilter(nil)}
 }
 
 func writeSpill(t testing.TB, root, rel, text string) {

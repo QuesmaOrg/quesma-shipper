@@ -339,6 +339,12 @@ func (m *Manager) EnrollInvite(ctx context.Context, token string, in InstallReco
 	if err != nil {
 		return err
 	}
+	// Re-verify reservation ownership and revocation before spending/activating in case an admin
+	// released or revoked the invite concurrently.
+	if inv.Schema != schemaVersion || inv.RevokedAt != nil ||
+		inv.ReservedInstallID != in.InstallID || inv.ReservedEnrollmentDigest != in.EnrollmentDigest {
+		return ErrForbidden
+	}
 	if inv.SpentAt == nil {
 		spent := m.time()
 		inv.SpentAt = &spent

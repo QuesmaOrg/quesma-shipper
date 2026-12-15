@@ -47,6 +47,8 @@ var CompiledDeny = []string{
 	// Agent stores hold credentials that look like ordinary JSON, so collection targets projects/** and memory/**, never a whole root.
 	"~/.claude/.credentials.json",
 	"~/.claude.json",
+	"**/.claude.json",
+	"**/.claude.json.backup*",
 	"~/.codex/auth.json",
 	"~/.config/opencode/auth.json",
 	"~/.local/share/opencode/auth.json",
@@ -69,8 +71,10 @@ var CompiledDeny = []string{
 	"$COPILOT_HOME/mcp-secrets/**",
 	"$COPILOT_HOME/ide/**",
 
-	// VS Code secret storage, which holds the GitHub session Copilot Chat signs in with.
+	// VS Code and Cursor secret storage, which hold the IDE auth tokens.
 	"**/Code/User/globalStorage/state.vscdb*",
+	"**/Cursor/User/globalStorage/state.vscdb*",
+	"**/cursor/User/globalStorage/state.vscdb*",
 	"**/auth.json",
 	"**/credentials.json",
 	"**/.credentials.json",
@@ -90,12 +94,13 @@ var CompiledDeny = []string{
 }
 
 type List struct {
+	home     string
 	patterns []string
 }
 
 // New expands ~ and $VAR. Entries whose variable is unset (e.g. $APPDATA outside Windows) are dropped.
 func New(home string) *List {
-	d := &List{}
+	d := &List{home: home}
 	env := Env{Home: home, Lookup: os.LookupEnv}
 	seen := map[string]bool{}
 	for _, p := range CompiledDeny {

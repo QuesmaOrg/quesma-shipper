@@ -61,6 +61,8 @@ using a plain-text editor, keeping the `.ps1` extension:
 | `Grant` | Your enrollment grant, replacing `REPLACE_WITH_ENROLLMENT_GRANT` |
 | `InstallerUrl` | An HTTPS URL to the setup executable that the device can download without an interactive sign-in |
 | `InstallerPath` | Leave empty for this route |
+| `InstallerSha256` | Optional 64-hex SHA-256 digest to pin the exact setup executable in addition to Authenticode verification |
+| `ExpectedSigner` | Expected Authenticode publisher CN (defaults to `Quesma Poland Sp. z o.o.`) |
 
 Prefer a version-specific download URL so new installations use the intended release.
 If a value contains a single quote, double it inside the PowerShell single-quoted string.

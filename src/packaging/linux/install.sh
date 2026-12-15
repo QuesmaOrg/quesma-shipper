@@ -51,9 +51,9 @@ main() {
 	if [ -n "$logged_in" ]; then
 		say "already logged in, keeping it"
 	elif [ -n "$TOKEN" ]; then
-		"$bin" login --server "$SERVER" "$TOKEN"
+		SHIPPER_AUTH_KEY="$TOKEN" "$bin" login --server "$SERVER"
 	else
-		say "not enrolled; run \`$bin login <token> --server URL\`"
+		say "not enrolled; run \`SHIPPER_AUTH_KEY=<token> $bin login --server URL\`"
 	fi
 	[ -n "$NO_SERVICE" ] || "$bin" postinstall >/dev/null
 
@@ -96,8 +96,10 @@ usage() {
 Installs or upgrades quesma-shipper into ~/.local/bin and turns on its background service.
 
   install.sh                    install or upgrade; an existing login is kept
+  SHIPPER_AUTH_KEY=<token> install.sh --server URL
+                                install and log in without exposing the token on argv
   install.sh <token> --server URL
-                                install and log in
+                                install and log in (token passed via SHIPPER_AUTH_KEY to login)
   install.sh --from PATH        install a local build instead of a release
   install.sh --no-service       skip the background service
   install.sh --bin-dir DIR      somewhere other than ~/.local/bin

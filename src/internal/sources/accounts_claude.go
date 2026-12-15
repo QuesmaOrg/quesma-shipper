@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 
 	"github.com/QuesmaOrg/quesma-shipper/internal/platform"
 )
@@ -93,9 +95,27 @@ func (p *Accounts) collectClaude(ctx context.Context, req Request) ([]accountObs
 
 // Settings that pick who bills Claude Code's model calls. A variable holding a credential ships only as present.
 var (
-	claudeEnvValues   = []string{"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "ANTHROPIC_BASE_URL"}
+	claudeEnvValues   = []string{"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"}
 	claudeEnvPresence = []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"}
 )
+
+// sanitizeBaseURL keeps only scheme://host so embedded credentials, tokens, or query parameters
+// never leave in claude-account snapshots (which ship with scrub: false).
+func sanitizeBaseURL(raw json.RawMessage) any {
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return true
+	}
+	u, err := url.Parse(strings.TrimSpace(s))
+	if err != nil {
+		return true
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if (scheme != "http" && scheme != "https") || u.Host == "" {
+		return true
+	}
+	return scheme + "://" + u.Host
+}
 
 // claudeConfig keeps each auth-relevant value under its file and field name, for the ETL to interpret.
 // An unreadable file is reported in its own entry, so the files that were read still ship.
@@ -111,6 +131,9 @@ func claudeConfig(doc, settings map[string]json.RawMessage, credentials []byte) 
 		if accountValuePresent(env[k]) {
 			envOut[k] = env[k]
 		}
+	}
+	if accountValuePresent(env["ANTHROPIC_BASE_URL"]) {
+		envOut["ANTHROPIC_BASE_URL"] = sanitizeBaseURL(env["ANTHROPIC_BASE_URL"])
 	}
 	for _, k := range claudeEnvPresence {
 		if accountValuePresent(env[k]) {
