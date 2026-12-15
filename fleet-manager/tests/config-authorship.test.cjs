@@ -17,10 +17,10 @@ test('configuration view displays the response author and clears attribution on 
   let author = 'partner';
   const config = {organization: 'acme', age_recipients: [], updated_at: '2026-11-03T12:00:00Z'};
   const sandbox = {
-    organizations: [], currentOrg: 'acme', configETag: '',
-    $: (selector) => ({'#config-form': form, '#org-select': {options: []}, '#config-time': label})[selector],
+    organizations: [], currentOrg: 'acme', configETag: '', configOrg: '', configGeneration: 0,
+    $: (selector) => ({'#config-form': form, '#org-select': {options: []}, '#config-time': label, '#edit-config': {disabled: false}})[selector],
     setRecipients() {}, syncQuesmaRecipient() {}, syncTelemetry() {}, fillCollection() {}, lockConfig() {},
-    orgPath: (value) => value,
+    orgPathFor: (org, value) => `/orgs/${org}${value}`,
     api: async () => ({headers: new Map([['Config-Updated-By', author], ['ETag', 'v1']]), json: async () => config}),
   };
   vm.createContext(sandbox);

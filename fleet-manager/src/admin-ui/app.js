@@ -3,7 +3,11 @@
 const key = 'fleet-manager-admin-credential';
 let credential = sessionStorage.getItem(key) || '';
 let configETag = '';
+let configOrg = '';
+let configGeneration = 0;
+let partnerOrg = '';
 let createKind = '';
+let createOrg = '';
 let organizations = [];
 let currentOrg = '';
 // What an organization created without a setting gets, as this deployment decided; read on connect.
@@ -81,6 +85,10 @@ function rememberCredential(page) {
 
 function disconnect() {
   tableGeneration++;
+  configGeneration++;
+  configETag = '';
+  configOrg = '';
+  partnerOrg = '';
   sessionStorage.removeItem(key);
   credential = '';
   organizations = [];
@@ -115,8 +123,16 @@ async function api(path, options = {}) {
   return response;
 }
 
+function orgPathFor(org, path) {
+  return `/orgs/${encodeURIComponent(org)}${path}`;
+}
+
 function orgPath(path) {
-  return `/orgs/${encodeURIComponent(currentOrg)}${path}`;
+  return orgPathFor(currentOrg, path);
+}
+
+function orgOptionLabel(org) {
+  return org.display_name && org.display_name !== org.slug ? `${org.display_name} (${org.slug})` : org.slug;
 }
 
 function configBody(form) {
@@ -180,11 +196,12 @@ function resetOrganizationForm() {
 
 function fillConfig(config, author) {
   const form = $('#config-form');
-  form.elements.display_name.value = config.display_name || config.organization;
-  const current = organizations.find((org) => org.slug === currentOrg);
+  const org = config.organization || currentOrg;
+  form.elements.display_name.value = config.display_name || org;
+  const current = organizations.find((item) => item.slug === org);
   if (current) current.display_name = form.elements.display_name.value;
-  const option = [...$('#org-select').options].find((item) => item.value === currentOrg);
-  if (option) option.textContent = form.elements.display_name.value;
+  const option = [...$('#org-select').options].find((item) => item.value === org);
+  if (option) option.textContent = orgOptionLabel({slug: org, display_name: form.elements.display_name.value});
   setRecipients(form, config.age_recipients);
   form.elements['quesma-etl'].checked = config.allow_quesma_etl === true;
   syncQuesmaRecipient(form);
@@ -276,14 +293,56 @@ function syncQuesmaRecipient(form) {
   list.append(row);
 }
 
+function resetConfigView() {
+  const form = $('#config-form');
+  form.reset();
+  form._catalog = null;
+  form.elements.display_name.value = '';
+  setRecipients(form, []);
+  form.elements['quesma-etl'].checked = false;
+  syncQuesmaRecipient(form);
+  form.querySelector('[data-analytics-status]').textContent = '';
+  const collector = form.elements.telemetry_collector_url;
+  collector.value = '';
+  collector.dataset.initialValue = '';
+  form.elements['telemetry-enabled'].checked = false;
+  syncTelemetry(form);
+  fillCollection(form, {});
+  $('#config-time').textContent = '';
+  lockConfig(true);
+  $('#edit-config').disabled = true;
+}
+
+function resetPartnerView() {
+  partnerOrg = '';
+  $('#partner-status').textContent = 'Loading…';
+  $('#revoke-partner').classList.add('hidden');
+  $('#revoke-partner').disabled = true;
+  $('#mint-partner').disabled = true;
+  $('#mint-partner').dataset.replaces = '';
+  $('#mint-partner').textContent = 'Create credential';
+}
+
 async function loadConfig() {
-  const response = await api(orgPath('/config'));
-  configETag = response.headers.get('ETag') || '';
+  const generation = ++configGeneration;
+  const org = currentOrg;
+  configETag = '';
+  configOrg = '';
+  $('#edit-config').disabled = true;
+  const response = await api(orgPathFor(org, '/config'));
+  const etag = response.headers.get('ETag') || '';
+  const author = response.headers.get('Config-Updated-By');
   const config = await response.json();
+  if (generation !== configGeneration || org !== currentOrg) return null;
   // What installs report they can collect feeds the source picker. Without it the form still works,
   // and a typed source ID is sent as unverified.
-  $('#config-form')._catalog = await api(orgPath('/sources')).then((sources) => sources.json()).catch(() => null);
-  fillConfig(config, response.headers.get('Config-Updated-By'));
+  const catalog = await api(orgPathFor(org, '/sources')).then((sources) => sources.json()).catch(() => null);
+  if (generation !== configGeneration || org !== currentOrg) return null;
+  $('#config-form')._catalog = catalog;
+  configETag = etag;
+  configOrg = org;
+  fillConfig(config, author);
+  $('#edit-config').disabled = false;
   return config;
 }
 
@@ -310,11 +369,18 @@ async function connect() {
 
 function selectOrganization(slug) {
   tableGeneration++;
+  configGeneration++;
+  configETag = '';
+  configOrg = '';
   currentOrg = slug;
-  renderInstalls([]);
+  resetConfigView();
+  resetPartnerView();
+  renderGrants([], slug);
+  renderInvites([], slug);
+  renderInstalls([], slug);
   const select = $('#org-select');
   select.replaceChildren(...organizations.map((org) => {
-    const option = document.createElement('option'); option.value = org.slug; option.textContent = org.display_name; return option;
+    const option = document.createElement('option'); option.value = org.slug; option.textContent = orgOptionLabel(org); return option;
   }));
   select.value = slug;
 }
@@ -365,24 +431,25 @@ function statusPill(text, revoked) {
   return node;
 }
 
-async function mutate(path, message) {
-  await api(orgPath(path), {method: 'POST'});
+async function mutate(org, path, message) {
+  const generation = tableGeneration;
+  await api(orgPathFor(org, path), {method: 'POST'});
   toast(message);
-  await loadTables();
+  if (generation === tableGeneration && org === currentOrg) await loadTables();
 }
 
-function renderGrants(records) {
+function renderGrants(records, org = currentOrg) {
   const body = $('#grants tbody'); body.replaceChildren();
   $('#grants .table-empty').classList.toggle('hidden', records.length > 0);
   records.forEach((record) => {
     const row = body.insertRow(); cell(row, record.id); cell(row, new Date(record.expires_at).toLocaleString());
     const revoked = Boolean(record.revoked_at); const expired = new Date(record.expires_at) <= new Date();
     emptyCell(row).append(statusPill(revoked ? 'Revoked' : expired ? 'Expired' : 'Active', revoked));
-    const actions = emptyCell(row); if (!revoked) actions.append(actionButton('Revoke', () => mutate(`/grants/${encodeURIComponent(record.id)}/revoke`, 'Grant revoked')));
+    const actions = emptyCell(row); if (!revoked) actions.append(actionButton('Revoke', () => mutate(org, `/grants/${encodeURIComponent(record.id)}/revoke`, 'Grant revoked')));
   });
 }
 
-function renderInvites(records) {
+function renderInvites(records, org = currentOrg) {
   const body = $('#invites tbody'); body.replaceChildren();
   $('#invites .table-empty').classList.toggle('hidden', records.length > 0);
   records.forEach((record) => {
@@ -390,8 +457,8 @@ function renderInvites(records) {
     let status = 'Active'; if (record.revoked_at) status = 'Revoked'; else if (record.spent_at) status = 'Spent'; else if (record.reserved_install_id) status = 'Reserved'; else if (new Date(record.expires_at) <= new Date()) status = 'Expired';
     emptyCell(row).append(statusPill(status, status === 'Revoked'));
     const actions = emptyCell(row);
-    if (!record.revoked_at) actions.append(actionButton('Revoke', () => mutate(`/invites/${encodeURIComponent(record.id)}/revoke`, 'Invite revoked')));
-    if (record.reserved_install_id && !record.spent_at) actions.append(actionButton('Release', () => mutate(`/invites/${encodeURIComponent(record.id)}/release`, 'Reservation released')));
+    if (!record.revoked_at) actions.append(actionButton('Revoke', () => mutate(org, `/invites/${encodeURIComponent(record.id)}/revoke`, 'Invite revoked')));
+    if (record.reserved_install_id && !record.spent_at) actions.append(actionButton('Release', () => mutate(org, `/invites/${encodeURIComponent(record.id)}/release`, 'Reservation released')));
   });
 }
 
@@ -400,7 +467,7 @@ function stamp(value) {
   return value && !Number.isNaN(date.valueOf()) ? date.toLocaleString() : '';
 }
 
-function renderInstalls(records) {
+function renderInstalls(records, org = currentOrg) {
   installRecords = records;
   const body = $('#installs tbody'); body.replaceChildren();
   $('#installs .table-empty').classList.toggle('hidden', records.length > 0);
@@ -418,15 +485,15 @@ function renderInstalls(records) {
     // A revoked install keeps its Name button: the objects it already wrote still want a label.
     actions.append(quietButton('Name', () => openRename(record.install_id, name.textContent)));
     actions.append(quietButton('Metadata', () => openMetadata(record.install_id)));
-    if (!revoked) actions.append(actionButton('Revoke', () => mutate(`/installs/${encodeURIComponent(record.install_id)}/revoke`, 'Install revoked')));
+    if (!revoked) actions.append(actionButton('Revoke', () => mutate(org, `/installs/${encodeURIComponent(record.install_id)}/revoke`, 'Install revoked')));
   });
 }
 
 // One request per fleet, not per install, and off the critical path: the table is already on
 // screen while this fills its detail columns in.
-async function loadSeen(generation) {
-  const records = await (await api(orgPath('/installs/seen'))).json();
-  if (generation !== tableGeneration) return;
+async function loadSeen(generation, org) {
+  const records = await (await api(orgPathFor(org, '/installs/seen'))).json();
+  if (generation !== tableGeneration || org !== currentOrg) return;
   records.forEach((record) => {
     const cells = installDetailCells.get(record.install_id);
     if (!cells) return;
@@ -442,9 +509,9 @@ async function loadSeen(generation) {
 
 // Same shape as loadSeen, and separate from it: a name is written by an administrator and read
 // from the install's own root, while telemetry is written by the shipper into control/.
-async function loadTags(generation) {
-  const records = await (await api(orgPath('/installs/tags'))).json();
-  if (generation !== tableGeneration) return;
+async function loadTags(generation, org) {
+  const records = await (await api(orgPathFor(org, '/installs/tags'))).json();
+  if (generation !== tableGeneration || org !== currentOrg) return;
   records.forEach((record) => {
     const cells = installDetailCells.get(record.install_id);
     if (cells) {
@@ -454,32 +521,36 @@ async function loadTags(generation) {
   });
 }
 
-async function loadPartner(generation) {
+async function loadPartner(generation, org) {
   let record = null;
-  try { record = await (await api(orgPath('/partner'))).json(); } catch (error) { if (error.status !== 404) throw error; }
-  if (generation !== tableGeneration) return;
+  try { record = await (await api(orgPathFor(org, '/partner'))).json(); } catch (error) { if (error.status !== 404) throw error; }
+  if (generation !== tableGeneration || org !== currentOrg) return;
+  partnerOrg = org;
   const active = record && !record.revoked_at;
   $('#partner-status').textContent = !record ? 'No partner credential.'
     : active ? `Active since ${new Date(record.created_at).toLocaleString()}.`
       : `Revoked ${new Date(record.revoked_at).toLocaleString()}.`;
   $('#revoke-partner').classList.toggle('hidden', !active);
+  $('#revoke-partner').disabled = !active;
+  $('#mint-partner').disabled = false;
   $('#mint-partner').dataset.replaces = active ? 'true' : '';
   $('#mint-partner').textContent = active ? 'Replace credential' : 'Create credential';
 }
 
 async function loadTables() {
   const generation = ++tableGeneration;
-  const [grants, invites, installs] = await Promise.all(['/grants', '/invites', '/installs'].map(async (path) => (await api(orgPath(path))).json()));
-  if (generation !== tableGeneration) return;
-  renderGrants(grants); renderInvites(invites); renderInstalls(installs);
-  loadSeen(generation).catch((error) => {
-    if (generation === tableGeneration) toast(`Install details unavailable: ${error.message}`);
+  const org = currentOrg;
+  const [grants, invites, installs] = await Promise.all(['/grants', '/invites', '/installs'].map(async (path) => (await api(orgPathFor(org, path))).json()));
+  if (generation !== tableGeneration || org !== currentOrg) return;
+  renderGrants(grants, org); renderInvites(invites, org); renderInstalls(installs, org);
+  loadSeen(generation, org).catch((error) => {
+    if (generation === tableGeneration && org === currentOrg) toast(`Install details unavailable: ${error.message}`);
   });
-  loadTags(generation).catch((error) => {
-    if (generation === tableGeneration) toast(`Install tags unavailable: ${error.message}`);
+  loadTags(generation, org).catch((error) => {
+    if (generation === tableGeneration && org === currentOrg) toast(`Install tags unavailable: ${error.message}`);
   });
-  loadPartner(generation).catch((error) => {
-    if (generation === tableGeneration) toast(`Partner credential unavailable: ${error.message}`);
+  loadPartner(generation, org).catch((error) => {
+    if (generation === tableGeneration && org === currentOrg) toast(`Partner credential unavailable: ${error.message}`);
   });
 }
 
@@ -499,8 +570,15 @@ $('#home').addEventListener('click', (event) => {
 });
 $('#logout').addEventListener('click', disconnect);
 $('#org-select').addEventListener('change', async (event) => {
-  selectOrganization(event.currentTarget.value);
-  try { await loadConfig(); await loadTables(); } catch (error) { toast(error.message); }
+  const org = event.currentTarget.value;
+  selectOrganization(org);
+  try {
+    await loadConfig();
+    if (currentOrg !== org) return;
+    await loadTables();
+  } catch (error) {
+    if (currentOrg === org) toast(error.message);
+  }
 });
 $('#new-org').addEventListener('click', () => { $('#cancel-org').classList.toggle('hidden', organizations.length === 0); show('organizations'); });
 $('#cancel-org').addEventListener('click', () => show('dashboard'));
@@ -514,15 +592,38 @@ $('#organization-form').addEventListener('submit', async (event) => {
     selectOrganization(org.slug); resetOrganizationForm(); await loadConfig(); await loadTables(); show('dashboard'); toast('Organization created');
   } catch (error) { toast(error.message); }
 });
-$('#config-form').addEventListener('submit', async (event) => { event.preventDefault(); if (event.currentTarget.classList.contains('locked')) return; try { await api(orgPath('/config'), {method: 'PUT', headers: {'If-Match': configETag}, body: JSON.stringify(configBody(event.currentTarget))}); await loadConfig(); toast('Configuration applied'); } catch (error) { toast(error.status === 412 ? 'Configuration changed elsewhere. Refresh and try again.' : error.message); } });
+$('#config-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  if (form.classList.contains('locked') || !configETag || configOrg !== currentOrg) return;
+  const org = configOrg;
+  const etag = configETag;
+  const generation = configGeneration;
+  const button = $('#apply-config');
+  button.disabled = true;
+  try {
+    await api(orgPathFor(org, '/config'), {method: 'PUT', headers: {'If-Match': etag}, body: JSON.stringify(configBody(form))});
+    if (generation === configGeneration && org === currentOrg) await loadConfig();
+    toast('Configuration applied');
+  } catch (error) {
+    toast(error.status === 412 ? 'Configuration changed elsewhere. Refresh and try again.' : error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
 
-$('#edit-config').addEventListener('click', () => { lockConfig(false); $('#config-form').elements.display_name.focus(); });
+$('#edit-config').addEventListener('click', () => {
+  if (!configETag || configOrg !== currentOrg) return;
+  lockConfig(false);
+  $('#config-form').elements.display_name.focus();
+});
 $('#cancel-config').addEventListener('click', async () => { try { await loadConfig(); } catch (error) { toast(error.message); } });
 
 all('nav button').forEach((button) => button.addEventListener('click', () => selectView(button.dataset.view)));
 
 all('[data-create]').forEach((button) => button.addEventListener('click', () => {
   createKind = button.dataset.create;
+  createOrg = currentOrg;
   $('#create-title').textContent = createKind === 'grants' ? 'Create grant' : 'Create invite';
   expiryPicker.reset(new Date(Date.now() + 24 * 60 * 60 * 1000));
   $('#create-dialog').showModal();
@@ -570,20 +671,22 @@ $('#confirm-disable-quesma').addEventListener('click', () => {
 
 $('#create-dialog form').addEventListener('submit', async (event) => {
   event.preventDefault();
-  const expiresAt = expiryPicker.value(); if (!expiresAt) return;
+  const expiresAt = expiryPicker.value(); if (!expiresAt || !createOrg || createOrg !== currentOrg) return;
+  const org = createOrg;
+  const generation = tableGeneration;
   const button = $('#confirm-create'); button.disabled = true;
   try {
-    const response = await api(orgPath('/' + createKind), {method: 'POST', body: JSON.stringify({expires_at: expiresAt.toISOString()})});
+    const response = await api(orgPathFor(org, '/' + createKind), {method: 'POST', body: JSON.stringify({expires_at: expiresAt.toISOString()})});
     const result = await response.json();
     $('#create-dialog').close();
-    showSecret(result.secret, true);
-    await loadTables();
+    showSecret(result.secret, true, org);
+    if (generation === tableGeneration && org === currentOrg) await loadTables();
   } catch (error) { toast(error.message); } finally { button.disabled = false; }
 });
-function showSecret(secret, enrollment) {
-  $('#secret-title').textContent = enrollment ? 'Enroll with this credential' : 'Partner credential';
+function showSecret(secret, enrollment, org = currentOrg) {
+  $('#secret-title').textContent = enrollment ? 'Enroll with this credential' : `Partner credential for ${org}`;
   $('#secret-note').textContent = enrollment ? 'Copy the command or secret now. They cannot be recovered after this dialog is closed.'
-    : 'Copy the secret now. It cannot be recovered after this dialog is closed.';
+    : `Scoped to organization "${org}". Copy the secret now. It cannot be recovered after this dialog is closed.`;
   $('#secret').textContent = secret;
   $('#enroll-command').textContent = enrollment ? `quesma-shipper login --server ${location.origin} ${secret}` : '';
   $('#enroll-command-row').classList.toggle('hidden', !enrollment);
@@ -592,24 +695,50 @@ function showSecret(secret, enrollment) {
 }
 $('#mint-partner').addEventListener('click', async (event) => {
   const button = event.currentTarget;
-  if (button.dataset.replaces && !window.confirm('Replace the partner credential? The current one stops working immediately.')) return;
+  if (!currentOrg || partnerOrg !== currentOrg) return;
+  const org = partnerOrg;
+  const generation = tableGeneration;
+  const replaces = Boolean(button.dataset.replaces);
+  if (replaces && !window.confirm(`Replace the partner credential for ${org}? The current one stops working immediately.`)) return;
   button.disabled = true;
+  $('#revoke-partner').disabled = true;
   try {
     // Minting is refused while one is active, so a replacement revokes first.
-    if (button.dataset.replaces) await api(orgPath('/partner/revoke'), {method: 'POST'});
-    const result = await (await api(orgPath('/partner'), {method: 'POST'})).json();
-    showSecret(result.secret, false);
-    await loadTables();
-  } catch (error) { toast(error.message); loadTables().catch(() => {}); } finally { button.disabled = false; }
+    if (replaces) await api(orgPathFor(org, '/partner/revoke'), {method: 'POST'});
+    const result = await (await api(orgPathFor(org, '/partner'), {method: 'POST'})).json();
+    showSecret(result.secret, false, org);
+    if (generation === tableGeneration && org === currentOrg) await loadTables();
+  } catch (error) {
+    toast(error.message);
+    if (generation === tableGeneration && org === currentOrg) loadTables().catch(() => {});
+  } finally {
+    if (partnerOrg === currentOrg && org === currentOrg) {
+      button.disabled = false;
+      if (!$('#revoke-partner').classList.contains('hidden')) $('#revoke-partner').disabled = false;
+    }
+  }
 });
 $('#revoke-partner').addEventListener('click', async (event) => {
-  if (!window.confirm('Revoke the partner credential? It stops working immediately.')) return;
+  if (!currentOrg || partnerOrg !== currentOrg) return;
+  const org = partnerOrg;
+  const generation = tableGeneration;
+  if (!window.confirm(`Revoke the partner credential for ${org}? It stops working immediately.`)) return;
   const button = event.currentTarget; button.disabled = true;
-  try { await mutate('/partner/revoke', 'Partner credential revoked'); } catch (error) { toast(error.message); } finally { button.disabled = false; }
+  $('#mint-partner').disabled = true;
+  try {
+    await api(orgPathFor(org, '/partner/revoke'), {method: 'POST'});
+    toast('Partner credential revoked');
+    if (generation === tableGeneration && org === currentOrg) await loadTables();
+  } catch (error) { toast(error.message); } finally {
+    if (partnerOrg === currentOrg && org === currentOrg) {
+      button.disabled = false;
+      $('#mint-partner').disabled = false;
+    }
+  }
 });
 let renameInstall = null;
 function openRename(installID, current) {
-  renameInstall = installID;
+  renameInstall = {org: currentOrg, id: installID};
   $('#rename-install').textContent = installID;
   $('#rename-name').value = current === '—' ? '' : current;
   $('#rename-dialog').showModal();
@@ -617,13 +746,16 @@ function openRename(installID, current) {
 }
 $('#confirm-rename').addEventListener('click', async (event) => {
   event.preventDefault();
+  if (!renameInstall || renameInstall.org !== currentOrg) return;
+  const target = renameInstall;
+  const generation = tableGeneration;
   const input = $('#rename-name'); if (!input.reportValidity()) return;
   const button = event.currentTarget; button.disabled = true;
   try {
-    await api(orgPath(`/installs/${encodeURIComponent(renameInstall)}/tags`), {method: 'PUT', body: JSON.stringify({name: input.value})});
+    await api(orgPathFor(target.org, `/installs/${encodeURIComponent(target.id)}/tags`), {method: 'PUT', body: JSON.stringify({name: input.value})});
     $('#rename-dialog').close();
     toast(input.value ? 'Install named' : 'Name cleared');
-    await loadTables();
+    if (generation === tableGeneration && target.org === currentOrg) await loadTables();
   } catch (error) { toast(error.message); } finally { button.disabled = false; }
 });
 $('#rename-dialog').addEventListener('close', () => { renameInstall = null; $('#rename-name').value = ''; });

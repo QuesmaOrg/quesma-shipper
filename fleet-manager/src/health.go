@@ -77,13 +77,14 @@ func ValidateHealthReport(report HealthReport) error {
 func (m *Manager) ReportHealth(ctx context.Context, installID string, report HealthReport) error {
 	// Refused for an install this organization does not have, so the health prefix cannot be used
 	// as arbitrary storage.
-	if _, err := m.LoadActiveInstall(ctx, installID); err != nil {
+	install, err := m.LoadActiveInstall(ctx, installID)
+	if err != nil {
 		return err
 	}
 
 	rec := HealthRecord{
 		Schema:      schemaVersion,
-		InstallID:   installID,
+		InstallID:   install.InstallID,
 		ReportedAt:  m.time(),
 		Consecutive: report.Consecutive,
 		Faults:      boundFaults(report.Faults),
@@ -93,7 +94,7 @@ func (m *Manager) ReportHealth(ctx context.Context, installID string, report Hea
 	if err != nil {
 		return err
 	}
-	return m.store.Put(ctx, healthKey(m.org, installID), encoded)
+	return m.store.Put(ctx, healthKey(m.org, install.InstallID), encoded)
 }
 
 // boundFaults keeps the newest few, every field bounded: this text was chosen by a machine nobody

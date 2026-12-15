@@ -227,6 +227,11 @@ func enrollmentDigest(body []byte) string {
 }
 
 func (m *Manager) EnrollGrant(ctx context.Context, token string, in InstallRecord) error {
+	canonicalID, err := uuidParse(in.InstallID)
+	if err != nil {
+		return errors.New("install id is not a UUID")
+	}
+	in.InstallID = canonicalID
 	org, id, err := organizationToken(token)
 	prefix := "fmi2." + m.org + "."
 	if err != nil || org != m.org {
@@ -262,6 +267,11 @@ func (m *Manager) EnrollGrant(ctx context.Context, token string, in InstallRecor
 // EnrollInvite is a four-write transaction whose durable intermediate states are recoverable.
 // A reservation never times out: only an administrator or partner can prove it safe to release.
 func (m *Manager) EnrollInvite(ctx context.Context, token string, in InstallRecord) error {
+	canonicalID, err := uuidParse(in.InstallID)
+	if err != nil {
+		return errors.New("install id is not a UUID")
+	}
+	in.InstallID = canonicalID
 	org, id, err := organizationToken(token)
 	prefix := "fmi2." + m.org + "."
 	if err != nil || org != m.org {
@@ -383,7 +393,11 @@ func sameEnrollmentIdentity(current, requested InstallRecord) bool {
 }
 
 func (m *Manager) LoadActiveInstall(ctx context.Context, id string) (InstallRecord, error) {
-	rec, _, err := getRecord[InstallRecord](ctx, m.store, installKey(m.org, id))
+	canonicalID, err := uuidParse(id)
+	if err != nil {
+		return InstallRecord{}, ErrUnknownInstall
+	}
+	rec, _, err := getRecord[InstallRecord](ctx, m.store, installKey(m.org, canonicalID))
 	if errors.Is(err, ErrNotFound) {
 		return InstallRecord{}, ErrUnknownInstall
 	}

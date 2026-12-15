@@ -12,10 +12,11 @@ import (
 // the organization roots, never of an install's objects (GCS can only grant listing bucket-wide).
 
 func (m *Manager) LoadTags(ctx context.Context, installID string) (TagsRecord, string, error) {
-	if _, err := uuidParse(installID); err != nil {
+	canonical, err := uuidParse(installID)
+	if err != nil {
 		return TagsRecord{}, "", errors.New("install id is not a UUID")
 	}
-	return getRecord[TagsRecord](ctx, m.store, tagsKey(m.org, installID))
+	return getRecord[TagsRecord](ctx, m.store, tagsKey(m.org, canonical))
 }
 
 // SetTag names an install, or clears the name when given an empty one — the way back to showing the
@@ -40,13 +41,14 @@ func (m *Manager) setTag(ctx context.Context, installID, name string, ifMissing 
 
 // Retry against the latest record so name changes and disjoint metadata edits never erase one another.
 func (m *Manager) updateTags(ctx context.Context, installID string, update func(*TagsRecord) error) error {
-	if _, err := uuidParse(installID); err != nil {
+	canonical, err := uuidParse(installID)
+	if err != nil {
 		return errors.New("install id is not a UUID")
 	}
-	if _, _, err := getRecord[InstallRecord](ctx, m.store, installKey(m.org, installID)); err != nil {
+	if _, _, err := getRecord[InstallRecord](ctx, m.store, installKey(m.org, canonical)); err != nil {
 		return err
 	}
-	key := tagsKey(m.org, installID)
+	key := tagsKey(m.org, canonical)
 	for range 8 {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -54,10 +56,10 @@ func (m *Manager) updateTags(ctx context.Context, installID string, update func(
 		current, version, err := getRecord[TagsRecord](ctx, m.store, key)
 		missing := errors.Is(err, ErrNotFound)
 		if missing {
-			current = TagsRecord{Schema: schemaVersion, InstallID: installID}
+			current = TagsRecord{Schema: schemaVersion, InstallID: canonical}
 		} else if err != nil {
 			return err
-		} else if current.Schema != schemaVersion || current.InstallID != installID {
+		} else if current.Schema != schemaVersion || current.InstallID != canonical {
 			return errors.New("invalid install tags record")
 		}
 		rec := current
